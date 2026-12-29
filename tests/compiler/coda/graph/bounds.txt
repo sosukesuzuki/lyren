@@ -525,3 +525,4 @@ twice_index_step | twice_index | in @rates: %5 + 4:i32 => %5 + 5:i32 | report ra
 twice_index_self | twice_index | in @rates: %4 + 1:i32 => %4 + %4 | report ranges | cells 231 231
 twice_index_tighter | twice_index | in @next: + 1:i32 => + 2:i32 | write checks | ~ %2 := %1 <u 22:i32\n    chk %2
 twice_index_last | twice_index | in @rates: 10:i32 => 9:i32 | write ranges dead | ~ %9 := %8 <u 9:i32\n    chk %9
+sifted_crowded_less | sifted_crowded | in @main: st8 [%0] => st8 [%1] | report sift | sift main 1; cells 841 1051

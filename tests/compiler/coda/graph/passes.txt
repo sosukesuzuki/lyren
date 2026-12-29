@@ -663,3 +663,4 @@ sifted_goes_on | sifted | in @bare: 0 ↦ ^4, _ ↦ ^3 => 0 ↦ ^3, _ ↦ ^4 | r
 sifted_changing_end | sifted | in @bare: %3 <u %1 => %3 <u %3 | report sift | sift pair 1; sift framed 1; sift steps 1; cells 596 1428
 sifted_fixed_address | sifted | in @bare: ld8 [%3] => ld8 [%0] | report sift | sift pair 1; sift framed 1; sift steps 1; cells 596 1428
 sifted_frames_stay | sifted | in @framed: leave 8 => leave 4 | report sift | sift pair 1; sift bare 1; sift steps 1; cells 596 1425
+sifted_crowded | sifted_crowded | - | write sift | = sifted_crowded

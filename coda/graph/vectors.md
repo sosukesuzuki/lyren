@@ -397,6 +397,12 @@ leaves or traps, and a vector that is wrong about a place only costs time.
   differ the whole words do.
 - The vectors need 32 turns that pass all limits, and each of their bytes has to be in the
   memory. The first new block asks both, and else the old loop does it all.
+- The vectors take slots, and the new blocks have lists of live values. So a function stays
+  as it is if the bound of [pressure.lyr](pressure.lyr) is 100 or more, or more than 8,000
+  when multiplied by its blocks. That bound counts each value that another block reads.
+
+With this pass the sources of `optimize` are within a few hundred bytes of their
+[limit](../../lyren/build/README.md) of 1,600,000.
 
 ## In WebAssembly
 

@@ -148,9 +148,8 @@ let goes_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// A turn may take frames and give them back. That traps in each turn or in none, and the
-// loop itself takes one turn in any case. So these have to stand in front of all tests,
-// which the way up has met by now.
+// Frames trap in each turn or in none, and the loop itself takes one turn. So they have to
+// stand in front of all tests, which the way up has met by now.
 let add_frame : bytes -> u32 -> bool :=
   | b size -> (
     let _ := cells.store4 b frames (cells.load4 b frames + size);

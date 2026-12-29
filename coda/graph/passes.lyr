@@ -634,13 +634,16 @@ let {pub} find : bytes -> pass -> u32 -> u32 :=
       | giving        -> given.function b at
       | halting       -> halt.function b reached 0 0
       | seeking       -> seek.function b reached count values
-      | sifting       -> sift.function b reached count values
-      | guarding      -> ahead.function b reached count values
-      | widening      -> abreast.function b reached count values
-      | crossing      -> across.function b reached count values
-      | assuring      -> assured.function b reached count values
-      | lacking       -> fold.without b count
-      | completing    -> 1
-      | ranking       -> 0
-      | ignoring      -> unread.function b at
+      | sifting    -> match pressure.peak b at values with
+        | most when 99 < most           -> 0
+        | most when 8000 < most * count -> 0
+        | _                             -> sift.function b reached count values
+      | guarding   -> ahead.function b reached count values
+      | widening   -> abreast.function b reached count values
+      | crossing   -> across.function b reached count values
+      | assuring   -> assured.function b reached count values
+      | lacking    -> fold.without b count
+      | completing -> 1
+      | ranking    -> 0
+      | ignoring   -> unread.function b at
   )
