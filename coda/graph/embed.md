@@ -105,6 +105,18 @@ calls.
 A function always goes there up to a weight of 20 and not of 10. One that checks an index
 and writes a field weighs 12.
 
+A program with a large library, such as that for [regular
+expressions](../../lyren/std/regex/design.md#what-the-compiler-does), is no small module.
+`lighten` gives the weight of 20 and nothing else to those of 80,000 to 400,000 units, and
+leaves all others as they are. Some tools would pass their
+[limits](../../.x/tool_sizes.lyr) with it, so only `all lanes` and `bare lanes` have it,
+behind each `absorb`.
+
+It costs bytes in each such program. On 2026-12-29, 77 examples and probes without regular
+expressions had 6 % more together, and some up to 39 %, and the probes hardly got
+faster. The everyday cases of the [benchmark](../../.x/bench/regex/README.md) take about a
+tenth less.
+
 These are millions of instructions on x86-64 on 2026-12-28, for the programs of [Are We Fast
 Yet](../../.x/bench/awfy/README.md) that change, and the bytes of all twelve. The first row is
 the original order with five runs of `embed`. The other rows measured five runs

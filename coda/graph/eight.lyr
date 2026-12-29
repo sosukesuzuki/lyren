@@ -1,6 +1,6 @@
 // Write the function whose loops seek.lyr found. Its own blocks stay as they are, but
 // for the ways into those loops, and four new ones for each loop come behind them.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -19,33 +19,39 @@ let env.package.graph.annex.(open_with, pair, put_cell, single, word)
 
 let env.package.graph.seek
 
+let env.package.graph.sixteen
+
 // Two bytes for each value: the one of the new blocks that is the same for the new i,
 // or 0.
 let moved := stand.spare
 
-// Write the function at a place and return the place after it.
-let {pub} function : bytes -> u32 -> u32 -> u32 :=
-  | b at to -> match annex.begin b at to with
+// Write the function at a place and return the place after it. Loops of `sift` are wide.
+let {pub} function : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b at to wide -> match annex.begin b at to with
     | places.overflows -> to
     | places.fits -> (
       let found := cells.load b seek.loop_count;
       let _     := annex.lead b seek.ways at to;
-      let _     := each_loop b found 0;
+      let _     := each_loop b found 0 wide;
       annex.finish b at to (annex.block_count b at + 4 * found)
     )
 
-let each_loop : bytes -> u32 -> u32 -> u32 :=
-  | b found k -> match k with
+let each_loop : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b found k wide -> match k with
     | _ when k = found -> 0
     | _ -> (
       let row := cells.load4 b (seek.rows + 4 * k);
       let h   := row % 65536;
       let way := cells.load b (seek.ways + 2 * h);
-      let _   := seek.looks b h (row / 65536);
       let _   := cells.clear b moved (moved + 2 * cells.load b places.value_count);
-      let (ones, high) := start b h way;
-      let _ := turn b h way ones high;
-      each_loop b found (k + 1)
+      let _   := match wide with
+        | true  -> sixteen.blocks b h (row / 65536) way
+        | false -> (
+          let _ := seek.looks b h (row / 65536);
+          let (ones, high) := start b h way;
+          turn b h way ones high
+        );
+      each_loop b found (k + 1) wide
     )
 
 // What does not change from one turn to the next. The limits and the tests keep theirs

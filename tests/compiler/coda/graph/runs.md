@@ -135,6 +135,9 @@ The lines `abreast_*` and `across_*` run loops before and after they
 [become vectors](../../../../coda/graph/vectors.md#loops-in-lanes). The old loops are here as well,
 since data.txt also goes to processors that have no floats.
 
+Those of [sifted.txt](sifted.txt) run the loops that `sift` has given vectors. They go the
+ways of vectors.txt, and the answers are those of the loops before the pass.
+
 In [lane_traps](modules/lane_traps.coda) the first round divides by zero in the
 body or takes a remainder by zero in the header. Neither result has a user.
 [passes.txt](passes.txt) requires `abreast` to keep both loops unchanged. For a

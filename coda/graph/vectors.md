@@ -105,7 +105,8 @@ operation apart into the scalar ones of [number.lyr](number.lyr) and
 `share` keeps the first of two equal operations, where the shape, the lane and the bytes of a
 shuffle are a part of the name. `dead` drops one that nothing uses. No pass computes with
 vectors or moves one out of a loop. A function with vectors can be inlined like any other.
-Only [`abreast`](#loops-in-lanes) and [`across`](#loops-around-others) make some.
+Only [`abreast`](#loops-in-lanes), [`across`](#loops-around-others) and
+[`sift`](#loops-that-look-for-a-place) make some.
 
 ### Loops in lanes
 
@@ -379,6 +380,23 @@ A `chk`, a call or any other action in the loop keeps it as it is. A program tha
 through [lift](../lift/README.md) has a `chk` in front of each access, and `ahead` takes
 those out only later. So this pass finds the loops of modules from next_coda, and `abreast`
 those of both.
+
+### Loops that look for a place
+
+`sift` is for a loop that reads some bytes in each turn and goes on until they fit, such as
+`((x and a) xor c) or ((y and b) xor d)` being 0. [sift.lyr](sift.lyr) finds these loops
+and [sixteen.lyr](sixteen.lyr) writes four blocks in front of each, which ask two vectors
+of sixteen bytes a turn. As with [`seek`](reduction.md#a-byte-that-a-loop-looks-for) the
+old loop stays. It starts at the first place that may fit, so it takes the turn that
+leaves or traps, and a vector that is wrong about a place only costs time.
+
+- The only input of the first block grows by one, and each address with it.
+- The loop writes nothing and calls nothing. A `leave` gives back what an `enter` took.
+- A test is made of sums, differences and operations on bits, of the loaded bytes and of
+  values that stay the same. Their low bytes depend on low bytes alone, so where these
+  differ the whole words do.
+- The vectors need 32 turns that pass all limits, and each of their bytes has to be in the
+  memory. The first new block asks both, and else the old loop does it all.
 
 ## In WebAssembly
 

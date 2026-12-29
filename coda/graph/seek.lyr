@@ -43,7 +43,7 @@ let {pub} ways := stand.grafted
 // Four bytes for each loop: its first and its last block.
 let {pub} rows       := ways + 2 * places.block_room
 
-let row_room         := 64
+let {pub} row_room   := 64
 
 let {pub} loop_count := rows + 4 * row_room
 
@@ -63,9 +63,13 @@ let {pub} address     := limit_count + 8
 // seven. Six for each test: how it compares, with what, and the word for that.
 let {pub} limits := limit_count + 12
 
-let most_items   := 8
+let most_limits  := 16
 
-let {pub} tests  := limits + 6 * most_items
+let {pub} tests  := limits + 6 * most_limits
+
+let most_tests   := 8
+
+let {pub} extent := tests + 6 * most_tests
 
 // The most instructions of a loop, and one more for each block behind the first.
 let most_steps := 64
@@ -117,14 +121,20 @@ let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       match more with
         | false -> each_block b reached count values (k + 1) found
         | true  -> (
-          let _ := cells.store  b (ways + 2 * h)     (count + 4     * found);
-          let _ := cells.store4 b (rows + 4 * found) (h     + 65536 * s);
+          let _ := note b h s count found;
           each_block b reached count values (k + 1) (found + 1)
         )
     )
 
+// Keep the loop from h to s as the one behind so many others, in a function of some blocks.
+let {pub} note : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h s count found -> (
+    let _ := cells.store b (ways + 2 * h) (count + 4 * found);
+    cells.store4 b (rows + 4 * found) (h + 65536 * s)
+  )
+
 // The first block of a loop that this one closes by a jump with one value, or 0.
-let header_of : bytes -> u32 -> u32 :=
+let {pub} header_of : bytes -> u32 -> u32 :=
   | b s -> (
     let last := flow.ending b s;
     match code.operation b last with
@@ -143,16 +153,24 @@ let header_of : bytes -> u32 -> u32 :=
 // Whether the loop from h to s has the shape above. This fills the rows.
 let {pub} looks : bytes -> u32 -> u32 -> bool :=
   | b h s -> (
-    let _    := cells.clear b limit_count limits;
+    let _ := cells.clear b limit_count limits;
+    match true with
+      | _ when misses (counts_up b h s)         -> false
+      | _ when misses (climbs b h s most_steps) -> false
+      | _ when 8 < cells.load b limit_count     -> false
+      | _                                       -> is_safe b
+  )
+
+// Whether block s gives block h its input and one more.
+let {pub} counts_up : bytes -> u32 -> u32 -> bool :=
+  | b h s -> (
     let d    := cells.load b (flow.ending b s + 6) |> stand.definition b;
     let more := cells.load b (d + 4);
     match true with
       | _ when misses (is_operation b d 1) -> false
       | _ when misses (cells.load b (d + 2) = flow.first_value b h) -> false
-      | _ when misses (is_i32_literal b more)   -> false
-      | _ when misses (word_of b more = 1)      -> false
-      | _ when misses (climbs b h s most_steps) -> false
-      | _                                       -> is_safe b
+      | _ when misses (is_i32_literal b more) -> false
+      | _                                     -> word_of b more = 1
   )
 
 // Go from the last block up to the first one. Each has to lead to the next. Only so
@@ -195,7 +213,7 @@ let goes_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // A literal, or an operation on words that cannot trap.
-let is_plain : u32 -> bool :=
+let {pub} is_plain : u32 -> bool :=
   | op -> match op with
     | _ when op < 4 -> true
     | _ when op < 8 -> false
@@ -212,7 +230,7 @@ let loads : bytes -> u32 -> u32 -> bool :=
     | _ -> false
 
 // Whether a comparison bounds a sum with i.
-let is_bound : bytes -> u32 -> u32 -> bool :=
+let {pub} is_bound : bytes -> u32 -> u32 -> bool :=
   | b h d -> match is_operation b d 16 with
     | false -> false
     | true  -> bounds b h (cells.load b (d + 2)) (cells.load b (d + 4))
@@ -221,14 +239,17 @@ let bounds : bytes -> u32 -> u32 -> u32 -> bool :=
   | b h v end -> match true with
     | _ when misses (is_sum b h v 4)       -> false
     | _ when misses (is_steady b h end)    -> false
-    | _ when misses (is_i32_literal b end) -> add_row b limit_count limits v end
+    | _ when misses (is_i32_literal b end) -> add_limit b v end
     | _ when word_of b end < 8             -> false
-    | _                                    -> add_row b limit_count limits v end
+    | _                                    -> add_limit b v end
 
-let add_row : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b count to x y -> (
+let add_limit : bytes -> u32 -> u32 -> bool :=
+  | b v end -> add_row b limit_count limits most_limits v end
+
+let add_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b count to most x y -> (
     let n := cells.load b count;
-    match n < most_items with
+    match n < most with
       | false -> false
       | true  -> (
         let _ := cells.store4 b (to + 6 * n) (x + 65536 * y);
@@ -242,7 +263,7 @@ let {pub} is_outer : bytes -> u32 -> u32 -> bool :=
   | b h v -> misses (flow.dominates b h (homes.block b v))
 
 // Whether a value is i and what stays the same, so it grows by one each turn.
-let is_sum : bytes -> u32 -> u32 -> u32 -> bool :=
+let {pub} is_sum : bytes -> u32 -> u32 -> u32 -> bool :=
   | b h v left -> match v with
     | _ when v = flow.first_value b h -> true
     | _ when left = 0                 -> false
@@ -260,7 +281,7 @@ let is_sum : bytes -> u32 -> u32 -> u32 -> bool :=
         )
     )
 
-let is_steady : bytes -> u32 -> u32 -> bool :=
+let {pub} is_steady : bytes -> u32 -> u32 -> bool :=
   | b h v -> match is_outer b h v with
     | true  -> true
     | false -> is_i32_literal b v
@@ -287,10 +308,10 @@ let goes_on : bytes -> u32 -> u32 -> u32 -> bool :=
     | _  -> false
 
 // Where a switch over a comparison leads if that does not hold, and if it does.
-let if_not : bytes -> u32 -> u32 :=
+let {pub} if_not : bytes -> u32 -> u32 :=
   | b last -> cells.load b (last + 10)
 
-let if_so : bytes -> u32 -> u32 :=
+let {pub} if_so : bytes -> u32 -> u32 :=
   | b last -> code.after_edge b (last + 10) |> cells.load b
 
 // One of the two edges has to lead to block n itself. If neither does, what stands on the
@@ -335,9 +356,9 @@ let asks_about : bytes -> u32 -> u32 -> u32 -> bool :=
   | b x kind y -> match cells.load b tested with
     | 0 -> (
       let _ := cells.store b tested x;
-      add_row b test_count tests kind y
+      add_row b test_count tests most_tests kind y
     )
-    | _ when cells.load b tested = x -> add_row b test_count tests kind y
+    | _ when cells.load b tested = x -> add_row b test_count tests most_tests kind y
     | _                              -> false
 
 // A switch over the byte itself: no case may lead to block n, and the last edge has to.
@@ -365,12 +386,12 @@ let is_safe : bytes -> bool :=
     | 0 -> false
     | _ -> match cells.load b tested = cells.load b item with
       | false -> false
-      | true  -> (
-        let a := cells.load b address;
-        match is_inside b 0 a 0 with
-          | true  -> true
-          | false -> is_sum_inside b (stand.definition b a)
-      )
+      | true  -> cells.load b address |> is_in_memory b
+
+let {pub} is_in_memory : bytes -> u32 -> bool :=
+  | b a -> match is_inside b 0 a 0 with
+    | true  -> true
+    | false -> is_sum_inside b (stand.definition b a)
 
 let is_sum_inside : bytes -> u32 -> bool :=
   | b d -> match is_operation b d 1 with

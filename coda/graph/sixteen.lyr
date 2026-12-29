@@ -1,0 +1,254 @@
+// The four blocks that eight.lyr adds for a loop that sift.lyr found:
+//
+//   first (i)     n = how many turns pass the limits;  stop = i + n
+//                 31 < n and all these have room, or jump h (i);  jump turn (0 - n)
+//   turn (j)      if one of the 32 turns from stop + j on may leave, jump last ()
+//   more ()       jump turn ((j or 31) + 1), or last () if that is 0
+//   last ()       jump h (the first of the 32 that may leave, or the last one)
+//
+// A turn asks two vectors of sixteen lanes. The second turn starts where whole ones are
+// left, so it may ask for some bytes again.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.annex
+
+let env.package.graph.annex.(choose, choose_alone, edge, edge_alone, jump, number)
+
+let env.package.graph.annex.(open_with, pair, put_cell, single, word)
+
+let env.package.graph.seek
+
+let env.package.graph.sift
+
+// Two bytes for each value: its vector, or what each_load keeps for an address, or 0.
+let vectors := stand.spare
+
+// Write the blocks for the loop from h to s.
+let {pub} blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h s way -> (
+    let _ := sift.looks b h s;
+    let (stop, zeros) := start b h way;
+    turn b h way stop zeros
+  )
+
+// What does not change from one turn to the next. Return the i at which the first limit
+// ends the vectors, and the one of zeros.
+let start : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b h way -> (
+    let i     := open_with b;
+    let zeros := number b 0 |> single b 72;
+    let _     := each_side b h 0;
+    let count := each_limit b h i 0 0;
+    let stop  := pair b 1 i count;
+    let first := pair b 2 (number b 0) count;
+    let wide  := single b 19 count;
+    let may   := pair b 16 (number b 31) count
+      |> each_room b h i wide 0
+      |> each_load b h i count wide 0;
+    let _ := choose b may h i;
+    let _ := edge b (way + 1) first;
+    (stop, zeros)
+  )
+
+// The sides of the tests stand one behind the other.
+let side : bytes -> u32 -> u32 :=
+  | b k -> cells.load b (sift.tests + 2 * k)
+
+let each_side : bytes -> u32 -> u32 -> u32 :=
+  | b h k -> match k with
+    | _ when k = 2 * cells.load b sift.test_count -> 0
+    | _ when side b k = sift.zero                 -> each_side b h (k + 1)
+    | _ -> (
+      let _ := splats b h (side b k);
+      each_side b h (k + 1)
+    )
+
+// Make a vector of each input of a value that stays the same, and forget all others.
+let splats : bytes -> u32 -> u32 -> u32 :=
+  | b h v -> (
+    let d := stand.definition b v;
+    match true with
+      | _ when seek.is_steady b h v  -> (
+        match cells.load b (vectors + 2 * v) with
+          | 0 -> steady b h v |> single b 72 |> cells.store b (vectors + 2 * v)
+          | _ -> 0
+      )
+      | _ when sift.in_lanes b d = 0 -> cells.store b (vectors + 2 * v) 0
+      | _ -> (
+        let _ := cells.store b (vectors + 2 * v) 0;
+        let _ := cells.load b (d + 2) |> splats b h;
+        cells.load b (d + 4) |> splats b h
+      )
+  )
+
+// A number of the loop has to come along.
+let steady : bytes -> u32 -> u32 -> u32 :=
+  | b h v -> match seek.is_outer b h v with
+    | true  -> v
+    | false -> stand.word_of b v |> number b
+
+// Most limits with a literal are checks of an address, which hold far beyond the end of
+// the loop. So they need not say how many turns there are, unless they are the first.
+let is_room : bytes -> u32 -> bool :=
+  | b k -> match stand.is_i32_literal b (cells.load b (seek.limits + 6 * k + 2)) with
+    | true  -> k + 1 < cells.load b seek.limit_count
+    | false -> false
+
+let sum_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h i k -> cells.load b (seek.limits + 6 * k) |> sum b h i
+
+let end_of : bytes -> u32 -> u32 -> u32 :=
+  | b h k -> cells.load b (seek.limits + 6 * k + 2) |> steady b h
+
+// For how many turns the sums of the limits from k on stay below their ends, if these are
+// fewer than some. No sum can wrap in them. The value 0 stands for no number yet.
+let each_limit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h i k least -> match k with
+    | _ when k = cells.load b seek.limit_count -> least
+    | _ when is_room b k -> each_limit b h i (k + 1) least
+    | _ -> (
+      let v   := sum_of b h i k;
+      let end := end_of b h k;
+      let own := pair b 2 end v |> if_less b v end;
+      let now := match least with
+        | 0 -> own
+        | _ -> pair b 2 own least |> if_less b own least |> pair b 1 least;
+      each_limit b h i (k + 1) now
+    )
+
+// Whether something holds and the other limits from k on allow so many turns.
+let each_room : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h i wide k may -> match k with
+    | _ when k = cells.load b seek.limit_count -> may
+    | _ when is_room b k -> (
+      let end := stand.word_of b (cells.load b (seek.limits + 6 * k + 2));
+      has_room b (sum_of b h i k) wide end may |> each_room b h i wide (k + 1)
+    )
+    | _                  -> each_room b h i wide (k + 1) may
+
+let has_room : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v wide end may -> (
+    let stop := single b 19 v |> pair b 257 wide;
+    word b end 0 |> pair b 272 stop |> pair b 8 may
+  )
+
+// The same for the loads. The loop may end before an address that is outside of the
+// memory, so no vector may reach that. An address keeps its value for the turn behind the
+// last one.
+let each_load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h i count wide k may -> match k with
+    | _ when k = cells.load b sift.load_count -> may
+    | _ -> (
+      let address := cells.load b (sift.loads + 2 * k);
+      let first   := sum b h i address;
+      let _       := pair b 1 first count |> cells.store b (vectors + 2 * address);
+      let now     := match seek.is_in_memory b address with
+        | true  -> may
+        | false -> has_room b first wide (memory_end b) may;
+      each_load b h i count wide (k + 1) now
+    )
+
+let memory_end : bytes -> u32 :=
+  | b -> match cells.load4 b places.memory with
+    | pages when pages < 65536 -> 65536 * pages
+    | _                        -> 4294967295
+
+// A value if one is less than another, and else 0.
+let if_less : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y v -> pair b 16 x y |> pair b 3 v
+
+// The value of a sum for another i.
+let sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h i v -> match true with
+    | _ when v = flow.first_value b h -> i
+    | _ when seek.is_steady b h v     -> steady b h v
+    | _ -> (
+      let d := stand.definition b v;
+      let x := cells.load b (d + 2) |> sum b h i;
+      let y := cells.load b (d + 4) |> sum b h i;
+      pair b 1 x y
+    )
+
+// The three blocks of a turn. Behind the last vector the loop takes its last turn once
+// more, and with that whatever frames a turn has.
+let turn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h way stop zeros -> (
+    let j    := open_with b;
+    let near := leaving b h j zeros;
+    let far  := leaving b h (number b 16 |> pair b 1 j) zeros;
+    let some := pair b 84 near far |> single b 96;
+    let none := number b 1 |> pair b 16 some;
+    let _    := choose_alone b none (way + 3);
+    let _    := edge_alone b (way + 2);
+    let _    := put_cell b 0;
+    let last := number b 31 |> pair b 9 j;
+    let next := number b 1  |> pair b 1 last;
+    let _    := choose_alone b next (way + 3);
+    let _    := edge b (way + 1) next;
+    let _    := put_cell b 0;
+    let low  := single b 96 near;
+    let half := number b 1 |> pair b 16 low;
+    let high := number b 32768 |> pair b 9 some |> pair b 3 half;
+    let past := number b 16 |> pair b 3 half;
+    let lane := pair b 9 low high |> lowest b |> pair b 1 past;
+    pair b 1 stop j |> pair b 1 lane |> jump b h
+  )
+
+let leaving : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h j zeros -> (
+    let _ := each_side b h 0;
+    test b j zeros 0 |> each_test b j zeros 1
+  )
+
+// The lanes in which one of the tests from number k on may leave, beside some.
+let each_test : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b j zeros k some -> match k with
+    | _ when k = cells.load b sift.test_count -> some
+    | _ -> test b j zeros k |> pair b 84 some |> each_test b j zeros (k + 1)
+
+let test : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b j zeros k -> (
+    let x := side b (2 * k) |> vector b j;
+    match side b (2 * k + 1) with
+      | y when y = sift.zero -> pair b 89 x zeros
+      | y -> vector b j y |> pair b 89 x
+  )
+
+let vector : bytes -> u32 -> u32 -> u32 :=
+  | b j v -> match cells.load b (vectors + 2 * v) with
+    | 0 -> (
+      let d := stand.definition b v;
+      let w := match sift.in_lanes b d with
+        | 0  ->
+          cells.load b (vectors + 2 * cells.load b (d + 2)) |> pair b 1 j |> single b 98
+        | op -> (
+          let x := cells.load b (d + 2) |> vector b j;
+          let y := cells.load b (d + 4) |> vector b j;
+          pair b op x y
+        );
+      let _ := cells.store b (vectors + 2 * v) w;
+      w
+    )
+    | w -> w
+
+// The number of the lowest of sixteen bits that is set. The product of that bit and a de
+// Bruijn sequence has four bits that no other one gives, and they choose a digit of a
+// word.
+let lowest : bytes -> u32 -> u32 :=
+  | b bits -> (
+    let bit     := pair b 2 (number b 0) bits |> pair b 8 bits;
+    let product := number b 258277376 |> pair b 3 bit;
+    let own     := number b 28 |> pair b 12 product;
+    let place   := number b 2 |> pair b 11 own |> single b 19;
+    let digits  := pair b 268 (word b 953035536 1164541359) place |> single b 274;
+    number b 15 |> pair b 8 digits
+  )

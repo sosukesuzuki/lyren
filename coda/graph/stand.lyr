@@ -349,7 +349,7 @@ let {pub} mark_reduction : bytes -> u32 :=
 let {pub} is_reduction : bytes -> bool :=
   | b -> get (b, loops) = 2
 
-// Who writes the loops: 3 is seek, 4 ahead, 5 abreast, 6 across and 7 assured.
+// Who writes the loops: 3 is seek, 4 ahead, 5 abreast, 6 across, 7 assured and 8 sift.
 let {pub} mark_loops : bytes -> u32 -> u32 :=
   | b which -> put (b, loops, which)
 

@@ -37,7 +37,7 @@ The key has three parts:
 | Part | What it says | Who can see that |
 | --- | --- | --- |
 | Setting | The passes of the group | |
-| | The most [threads](threads.md) and the pages of the memory | `loads`, `checks`, `gather`, `seek`, `abreast`, `across` |
+| | The most [threads](threads.md) and the pages of the memory | `loads`, `checks`, `gather`, `seek`, `sift`, `abreast`, `across` |
 | | Whether vectors halve the [room for values](tails.md#values-kept-by-sharing) | `share` |
 | | Whether every function leaves as much [room](level.lyr) as it found | `frames`, `once` |
 | Form | The code, in which the function has the name 0 and each callee the number of its first call | All |

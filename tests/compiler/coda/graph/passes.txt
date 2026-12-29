@@ -11,8 +11,8 @@ some_number_alone | sum | - | some 7 | ! malformed request
 some_long_number | sum | - | some 12345 fold | ! unknown pass
 all_fit | sum | - | all | = sum
 all_are_left | limit | r70 | all | < some halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist ahead seek assured dead share hoist line charges dead uncalled
-all_lanes_left | limit | r70 | all lanes | < some halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist across ahead seek assured dead share hoist line abreast charges dead uncalled
-bare_lanes_left | limit | r70 | bare lanes | < some ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist across ahead seek assured dead share hoist line abreast charges dead uncalled
+all_lanes_left | limit | r70 | all lanes | < some halt answers unread inputs inline share thread line absorb lighten uncalled fold share thread line embed inline uncalled loads given unread wholes fold share ranges dead line absorb lighten uncalled thread line loads checks gather dead line absorb lighten move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread loads fold share dead absorb lighten uncalled thread line frames fold given wholes once loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist across sift ahead seek assured dead share hoist line abreast charges dead uncalled
+bare_lanes_left | limit | r70 | bare lanes | < some ranges halt answers unread inputs inline share thread line absorb lighten uncalled fold share thread line embed inline uncalled loads given unread wholes fold share ranges dead line absorb lighten uncalled thread line loads checks gather dead line absorb lighten move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread loads fold share dead absorb lighten uncalled thread line frames fold given wholes once loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist across sift ahead seek assured dead share hoist line abreast charges dead uncalled
 all_gives_twice | summed | - | all | = summed_less
 all_and_more | sum | - | all fold | ! malformed request
 wide_all | summed | - | wide all | = summed_less
@@ -380,6 +380,9 @@ absorbed_without_three | apart | k127 | report absorb | absorb f0 3; cells 60441
 absorbed_not_embedded | apart | a26628 | report embed | embed f2 too large; cells 79950 79950
 absorbed_small | apart | a26628 | report absorb | absorb f0 10; absorb f2 too large; cells 79950 80070
 absorbed_as_embed | apart | a26629 | report absorb | absorb f2 too large; cells 79953 79953
+lightened_not_small | apart | a26628 | report lighten | lighten f2 too large; cells 79950 79950
+lightened_larger | apart | a26629 | report lighten | lighten f0 10; lighten f2 too large; cells 79953 80073
+lightened_one_call | embedded | - | write lighten | = embedded
 loops | series | - | write loop | = series_loop
 loops_counted | series | - | report loop | loop series 1; cells 95 109
 loops_change | moves | - | report loop | cells 161 161
@@ -653,3 +656,10 @@ features_inlined | features | - | report inline | inline wider 2; inline else_pi
 features_known | features | - | report fold share | fold wider 1; cells 211 211
 features_bare | features | - | report bare line dead uncalled | bare told 1; bare wider 1; bare picked 2; bare else_picked 2; bare both_picked 2; bare picked_below 2; line picked 1; line else_picked 1; line both_picked 1; line picked_below 1; dead picked 1; dead else_picked 1; dead both_picked 1; dead picked_below 1; uncalled wide 1; uncalled wider 1; cells 211 67
 features_kept | features | - | report uncalled halt once line | cells 211 211
+sifted | sifted | - | write sift | = sifted_lanes
+sifted_counted | sifted | - | report sift | sift pair 1; sift bare 1; sift framed 1; sift steps 1; cells 596 1651
+sifted_two_bytes | sifted | in @bare: + 1:i32 => + 2:i32 | report sift | sift pair 1; sift framed 1; sift steps 1; cells 596 1428
+sifted_goes_on | sifted | in @bare: 0 ↦ ^4, _ ↦ ^3 => 0 ↦ ^3, _ ↦ ^4 | report sift | sift pair 1; sift framed 1; sift steps 1; cells 596 1428
+sifted_changing_end | sifted | in @bare: %3 <u %1 => %3 <u %3 | report sift | sift pair 1; sift framed 1; sift steps 1; cells 596 1428
+sifted_fixed_address | sifted | in @bare: ld8 [%3] => ld8 [%0] | report sift | sift pair 1; sift framed 1; sift steps 1; cells 596 1428
+sifted_frames_stay | sifted | in @framed: leave 8 => leave 4 | report sift | sift pair 1; sift bare 1; sift steps 1; cells 596 1425

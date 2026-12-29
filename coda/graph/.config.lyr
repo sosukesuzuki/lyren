@@ -384,11 +384,15 @@ let hoist       := part "hoist" [reduction, remaining]
 
 let annex       := part "annex" [pen]
 
-let seek        := part "seek"  [stand, number]
+let seek        := part "seek" [stand, number]
 
-let eight       := part "eight" [annex, seek]
+let sift        := part "sift" [seek]
 
-let summary     := part "summary" [flow, imports, outgoing]
+let sixteen     := part "sixteen" [annex, sift]
+
+let eight       := part "eight"   [annex, seek,    sixteen]
+
+let summary     := part "summary" [flow,  imports, outgoing]
 
 let dead        := part "dead" [shorter, summary]
 
@@ -511,7 +515,7 @@ let passes := part "passes" [
   ranges, dead, share, pure, inputs, arms, either, line, charges, level, depth, frames,
   once, loads, checks, gather, hoist, thread, given, wholes, inline, embed, stays, move,
   loop,
-  uncalled, halt, seek, ahead, abreast, across, assured, rank, unread, answers,
+  uncalled, halt, seek, sift, ahead, abreast, across, assured, rank, unread, answers,
 ]
 
 let pass_words   := part "pass_words" [text]
@@ -629,7 +633,8 @@ let {pub} project := package (
     core_module, stand, pen, packed, shorter, detours, numbering, use_counts,
     affine_gaps, expression_bits, affine, regroup, fold, notes, value_facts,
     evolution, window, ranges, graft, interface, outgoing, given, reduction, spread,
-    sink, rings, even, ahead, remaining, hoist, annex, seek, eight, summary, dead,
+    sink, rings, even, ahead, remaining, hoist, annex, seek, eight, sift, sixteen,
+    summary, dead,
     limits, assured, twice, fast, abreast, alike, across, lanewise, crosswise,
     seams, paired, joined, plain, wholes_rows, wholes_scan, wholes_code,
     guest_marks, unread, returns, rewrite, idle, shelf, ink, wide, helpers, halves,

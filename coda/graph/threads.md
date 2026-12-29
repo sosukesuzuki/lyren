@@ -178,7 +178,7 @@ and not of the format:
 | `charges` | Joins no `enter` over one. A `leave` may move, since no other thread sees the room |
 | `thread` | Lets no edge go through a block with one, so none is copied |
 | `uncalled`, `given` | A function that a `spawn` names stays, and it keeps all its inputs |
-| [`seek`](reduction.md#a-byte-that-a-loop-looks-for) | Leaves each loop of a module with one. A word has bytes that the loop did not read, and another thread may write them |
+| [`seek`](reduction.md#a-byte-that-a-loop-looks-for), [`sift`](vectors.md#loops-that-look-for-a-place) | Leave each loop of a module with one. A word or a vector has bytes that the loop did not read, and another thread may write them |
 | [`move`](tails.md) | A `spawn` keeps its target from moving into a tail call |
 | `inline`, `embed` | Take nothing into the place of a `spawn`. A function that has one can go to the place of its call |
 

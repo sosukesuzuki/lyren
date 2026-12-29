@@ -1,5 +1,6 @@
 // New blocks behind those of a function, whose own blocks stay as they are but for the ways
-// into some loops. eight.lyr, twice.lyr, fast.lyr, lanewise.lyr and crosswise.lyr write them.
+// into some loops. eight.lyr, sixteen.lyr, twice.lyr, fast.lyr, lanewise.lyr and
+// crosswise.lyr write them.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)

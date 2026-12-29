@@ -102,6 +102,10 @@ let small_times   := 4
 // an index and read or write a field, with a little more than 10.
 let most_light := 20
 
+// `lighten` has that weight in a module of less work than this. A program with a large
+// library, such as that for regular expressions, has more than a small one may.
+let most_lightened := 400000
+
 // The work that the calls may still bring, in all three quarters of what the module had.
 let {pub} work_left := places.notes
 
@@ -110,6 +114,9 @@ let times_here := places.notes + 4
 
 // How many blocks a function can have then.
 let blocks_here := places.notes + 8
+
+// The most weight that always goes there.
+let always_here := places.notes + 12
 
 // The work that all calls of the functions of one weight bring, and the work of those of
 // these functions that nobody calls then.
@@ -149,11 +156,11 @@ let idle_input_gain := 2
 let caller_loss     := 8
 
 let {pub} choose : bytes -> u32 -> u32 :=
-  | b space -> choose_by b weights most_copied space 1
+  | b space -> choose_by b weights most most_copied space 1
 
 let {pub} choose_spare : bytes -> u32 -> u32 :=
   | b space -> (
-    let _ := choose_by b costs most_spared space 1;
+    let _ := choose_by b costs most most_spared space 1;
     let _ := cells.store4 b blocks_here most_spread;
     starts.count b |> only_in_loops b
   )
@@ -177,16 +184,33 @@ let only_in_loops : bytes -> u32 -> u32 :=
 // The same with the higher limits, where the module is small.
 let {pub} absorb : bytes -> u32 -> u32 :=
   | b space -> match starts.total b < most_gathered / 3 * 2 with
-    | true  -> choose_by b weights (most_copied * small_times) space small_times
+    | true  ->
+      choose_by b weights most_light (most_copied * small_times) space small_times
     | false -> choose b space
+
+// `lighten` is `embed` with the weight of a small module, for one that is a little larger.
+let {pub} lighten : bytes -> u32 -> u32 :=
+  | b space -> match starts.total b with
+    | total when total < most_gathered / 3 * 2 -> starts.count b |> mark_none b
+    | total when total < most_lightened ->
+      choose_by b weights most_light most_copied space 1
+    | _                                 -> starts.count b |> mark_none b
+
+let mark_none : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := names.set_mark b (starts.at b (left - 1) |> cells.load b) 0;
+      mark_none b (left - 1)
+    )
 
 // Mark the functions. The passes that come next take a module of so much work at most, and
 // each mode limits the growth of the module. Where all calls
 // would bring more than that, only the lightest functions keep their marks: all up to the
 // greatest weight whose calls, with those of the lighter ones, still leave the module small
 // enough. So no choice depends on the order of the functions.
-let choose_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b table limit space times -> (
+let choose_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table always limit space times -> (
     let had   := starts.total b;
     let count := starts.count b;
     let grown := match times with
@@ -196,7 +220,8 @@ let choose_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let work := match times with
       | 1 -> had / 4 * 3
       | _ -> grown + grown / 2;
-    let _ := cells.store4 b times_here times;
+    let _ := cells.store4 b times_here  times;
+    let _ := cells.store4 b always_here always;
     let _ := cells.store4 b blocks_here (most_grown * times);
     let _ := cells.store4 b work_left work;
     let _ := mark_all b count;
@@ -260,11 +285,6 @@ let copies : bytes -> u32 -> u32 :=
       | _                              -> count - 1
   )
 
-let always : bytes -> u32 :=
-  | b -> match cells.load4 b times_here with
-    | 1 -> most
-    | _ -> most_light
-
 // Take the marks of heavy functions with many calls.
 let forget_common : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b table limit left -> match left with
@@ -272,7 +292,7 @@ let forget_common : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let f     := starts.at b (left - 1) |> cells.load b;
       let heavy := get (b, table + f);
-      let _     := match always b < heavy with
+      let _     := match cells.load4 b always_here < heavy with
         | false -> 0
         | true  -> match limit < heavy * copies b f with
           | true  -> names.set_mark b f 0

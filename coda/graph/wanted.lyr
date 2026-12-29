@@ -19,10 +19,10 @@ let env.package.graph.text
 
 let env.package.graph.outgoing
 
-// The passes that make a program fast, see README.md. Only `lanes` brings `across`
-// and `abreast`.
+// The passes that make a program fast, see README.md. Only `lanes` brings `across`,
+// `sift` and `abreast`, and `lighten`, for which the tools have no room.
 let usual :=
-  "some bare ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist across ahead seek assured dead share hoist line abreast charges dead uncalled "
+  "some bare ranges halt answers unread inputs inline share thread line absorb lighten uncalled fold share thread line embed inline uncalled loads given unread wholes fold share ranges dead line absorb lighten uncalled thread line loads checks gather dead line absorb lighten move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread loads fold share dead absorb lighten uncalled thread line frames fold given wholes once loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist across sift ahead seek assured dead share hoist line abreast charges dead uncalled "
 
 // The same for a module that has to stay short. After `spare` in the place of `embed` more
 // calls are left, and `given` finds more inputs that all calls give one number.
@@ -173,7 +173,9 @@ let spell : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
 let is_wanted : bytes -> u32 -> bool -> bool :=
   | b word lanes -> match true with
     | _ when lanes -> true
-    | _ when text.is_word b word "across" -> false
+    | _ when text.is_word b word "across"  -> false
+    | _ when text.is_word b word "sift"    -> false
+    | _ when text.is_word b word "lighten" -> false
     | _ -> match text.is_word b word "abreast" with
       | true  -> false
       | false -> true

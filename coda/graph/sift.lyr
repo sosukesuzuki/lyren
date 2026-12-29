@@ -1,0 +1,250 @@
+// A loop that looks for a place where some bytes fit reads several of them in each turn:
+//
+//   block h (i)   i < end, or out of the loop
+//                 p = start + i   check (p < room)   x = load8 (base + p)
+//                 q = other + i   check (q < room)   y = load8 (base + q)
+//                 ((x and a) xor c) or ((y and b) xor d) is not 0, or out of the loop
+//                 jump h (i + 1)
+//
+// vectors.md says why lanes can ask for that, and sixteen.lyr writes them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+let env.package.graph.stand.(is_i32_literal, is_operation, word_of)
+
+let env.package.graph.seek
+
+// The limits are in the rows of seek.lyr. Behind them stand the number of the loads and
+// the address of each, and the number of the tests and the two sides of each. All of
+// these take two bytes.
+let {pub} load_count := seek.extent
+
+let {pub} loads      := load_count + 2
+
+let most_loads       := 8
+
+let {pub} test_count := loads + 2 * most_loads
+
+let {pub} tests      := test_count + 2
+
+let most_tests       := 4
+
+// In four bytes what the frames of a turn take and do not give back, and in the two
+// behind them 1 once it has any.
+let frames     := tests + 4 * most_tests
+
+let has_frames := frames + 4
+
+// The second side of a test that compares with 0.
+let {pub} zero := 65535
+
+// The most instructions of a loop, and how deep those of a test may lie in one another.
+let most_steps := 96
+
+let most_deep  := 8
+
+// Four new blocks have fewer values than these.
+let most_values := 1024
+
+// Return how many loops get the new blocks. A module with threads keeps its loops, for
+// the reason that seek.lyr gives.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match get (b, places.threads) with
+    | 0 -> (
+      let _     := cells.clear b seek.ways (seek.ways + 2 * count);
+      let found := each_block b reached count values 0 0;
+      let _     := cells.store b seek.loop_count found;
+      let _     := match found with
+        | 0 -> 0
+        | _ -> stand.mark_loops b 8;
+      found
+    )
+    | _ -> 0
+
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values k found -> match k with
+    | _ when k = reached           -> found
+    | _ when found = seek.row_room -> found
+    | _ when places.block_room < count + 4 * found + 4              -> found
+    | _ when places.value_room < values + most_values * (found + 1) -> found
+    | _ -> (
+      let s    := flow.nth b reached k;
+      let h    := seek.header_of b s;
+      let more := match h with
+        | 0 -> false
+        | _ -> looks b h s;
+      match more with
+        | false -> each_block b reached count values (k + 1) found
+        | true  -> (
+          let _ := seek.note b h s count found;
+          each_block b reached count values (k + 1) (found + 1)
+        )
+    )
+
+// Whether the loop from h to s has the shape above. This fills the rows.
+let {pub} looks : bytes -> u32 -> u32 -> bool :=
+  | b h s -> (
+    let _ := cells.store b seek.limit_count 0;
+    let _ := cells.store b load_count 0;
+    let _ := cells.store b test_count 0;
+    let _ := cells.clear b frames (has_frames + 2);
+    match true with
+      | _ when misses (seek.counts_up b h s)     -> false
+      | _ when misses (climbs b h s most_steps)  -> false
+      | _ when cells.load b test_count = 0       -> false
+      | _ when cells.load b load_count = 0       -> false
+      | _ when cells.load b seek.limit_count = 0 -> false
+      | _ when 0 < cells.load4 b frames          -> false
+      | _                                        -> are_sums b h 0
+  )
+
+// Go from the last block up to the first one. Each has to lead to the next.
+let climbs : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h n left -> (
+    let list := flow.start b n;
+    let v    := flow.first_value b n + cells.load b list;
+    let rest := goes_over b h (code.after_list b list) v left;
+    match rest with
+      | 0            -> false
+      | _ when n = h -> true
+      | _ when 0 < cells.load b list -> false
+      | _ -> (
+        let over := flow.parent b n;
+        match goes_on b h (flow.ending b over) n with
+          | false -> false
+          | true  -> climbs b h over (rest - 1)
+      )
+  )
+
+// How many instructions may still come behind those of a block, or 0.
+let goes_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h at v left -> (
+    let (next, w) := code.step b at v;
+    match left with
+      | 0                -> 0
+      | _ when next = at -> left
+      | _ -> (
+        let fine := match code.operation b at with
+          | 27 -> cells.load b (at + 2) |> add_load b
+          | 31 -> cells.load b (at + 2) |> stand.definition b |> seek.is_bound b h
+          | 36 -> cells.load4 b (at + 2) |> add_frame b
+          | 37 -> 0 - cells.load4 b (at + 2) |> add_frame b
+          | _  -> code.operation b at |> seek.is_plain;
+        match fine with
+          | false -> 0
+          | true  -> goes_over b h next w (left - 1)
+      )
+  )
+
+// A turn may take frames and give them back. That traps in each turn or in none, and the
+// loop itself takes one turn in any case. So these have to stand in front of all tests,
+// which the way up has met by now.
+let add_frame : bytes -> u32 -> bool :=
+  | b size -> (
+    let _ := cells.store4 b frames (cells.load4 b frames + size);
+    let _ := cells.store b has_frames 1;
+    true
+  )
+
+let add_load : bytes -> u32 -> bool :=
+  | b address -> match cells.load b load_count with
+    | n when n = most_loads -> false
+    | n -> (
+      let _ := cells.store b (loads + 2 * n) address;
+      let _ := cells.store b load_count (n + 1);
+      true
+    )
+
+// Whether the ending of a block leads to block n as long as the loop goes on. That is a
+// jump, a limit, or a switch that leaves if a value is 0 or two are equal. Where its
+// other edge leads to block n too, the lanes only stop too early.
+let goes_on : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h last n -> match code.operation b last with
+    | 23 -> cells.load b (last + 2) = n
+    | 24 -> (
+      let v := cells.load b (last + 2);
+      let d := stand.definition b v;
+      match true with
+        | _ when misses (cells.load b (last + 4) = 1) -> false
+        | _ when 0 < cells.load4 b (last + 6)         -> false
+        | _ when seek.if_so b last = n -> (
+          match is_operation b d 16 with
+            | true  -> seek.is_bound b h d
+            | false -> asks b h v zero
+        )
+        | _ when misses (seek.if_not b last = n) -> false
+        | _ when is_operation b d 14 ->
+          asks b h (cells.load b (d + 2)) (cells.load b (d + 4))
+        | _                          -> false
+    )
+    | _  -> false
+
+// A test of a byte as it is belongs to seek.lyr, which needs less to start.
+let asks : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h x y -> (
+    let n := cells.load b test_count;
+    match true with
+      | _ when n = most_tests              -> false
+      | _ when 0 < cells.load b has_frames -> false
+      | _ when misses (is_computed b h x)  -> false
+      | _ when misses (has_lanes b h x most_deep) -> false
+      | _ when misses (is_side b h y)             -> false
+      | _ -> (
+        let _ := cells.store4 b (tests + 4 * n) (x + 65536 * y);
+        let _ := cells.store b test_count (n + 1);
+        true
+      )
+  )
+
+let is_side : bytes -> u32 -> u32 -> bool :=
+  | b h v -> match v = zero with
+    | true  -> true
+    | false -> has_lanes b h v most_deep
+
+let is_computed : bytes -> u32 -> u32 -> bool :=
+  | b h v -> match seek.is_steady b h v with
+    | true  -> false
+    | false -> 0 < in_lanes b (stand.definition b v)
+
+// Whether the low bytes of a value for sixteen turns can be the lanes of a vector.
+let has_lanes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h v left -> (
+    let d := stand.definition b v;
+    match true with
+      | _ when seek.is_steady b h v -> true
+      | _ when is_operation b d 27  -> true
+      | _ when left = 0             -> false
+      | _ when in_lanes b d = 0     -> false
+      | _ -> match has_lanes b h (cells.load b (d + 2)) (left - 1) with
+        | true  -> has_lanes b h (cells.load b (d + 4)) (left - 1)
+        | false -> false
+  )
+
+// The operation on sixteen bytes for the one at a place, or 0. See lanes.lyr.
+let {pub} in_lanes : bytes -> u32 -> u32 :=
+  | b d -> match true with
+    | _ when is_operation b d 1  -> 76
+    | _ when is_operation b d 2  -> 77
+    | _ when is_operation b d 8  -> 83
+    | _ when is_operation b d 9  -> 84
+    | _ when is_operation b d 10 -> 85
+    | _                          -> 0
+
+// Whether the addresses from number k on grow by one each turn.
+let are_sums : bytes -> u32 -> u32 -> bool :=
+  | b h k -> match k with
+    | _ when k = cells.load b load_count -> true
+    | _ when seek.is_sum b h (cells.load b (loads + 2 * k)) 4 -> are_sums b h (k + 1)
+    | _                                                       -> false

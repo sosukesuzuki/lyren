@@ -75,7 +75,8 @@ let pure_groups : bytes -> (task, u32) -> u32 :=
 let vector_runs : bytes -> task -> u32 :=
   | dir use -> (
     let first := every_line dir (graph_file "vectors.txt") use;
-    first + every_line dir (graph_file "vector_loops.txt") use
+    let loops := every_line dir (graph_file "vector_loops.txt") use;
+    first + loops + every_line dir (graph_file "sifted.txt") use
   )
 
 // Only the check finds the signature behind a reference. So `loose` takes the number of

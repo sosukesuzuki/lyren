@@ -485,6 +485,7 @@ report reads `cells 45 45`. For a call that disappears, see
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block, and [the base of a scaled sum](reduction.md#a-base-that-a-loop-scales) with them, moves [a literal](assured.md#what-a-loop-demands) there that a block behind the loop reads too, and lets [a value that few ways read](reduction.md#a-value-that-few-ways-read) go down to them. Shifts [a counter that only stops the loop](reduction.md#a-counter-that-only-stops-the-loop) and also recognises [two integer reductions](reduction.md) | [L2, L3, L5, L13](../optimizations/loops.md) |
 | `ahead` | Asks once [in front of a loop](checks.md#checks-in-front-of-a-loop) whether the numbers of all its rounds stay below their limits, and then takes a copy of it without these tests | [L14](../optimizations/loops.md) |
 | `abreast`, `across` | Compute a loop over numbers side by side [in lanes](vectors.md#loops-in-lanes), or one [around others](vectors.md#loops-around-others), so two or four rounds at once. Only `all lanes` and `bare lanes` have them, since some lowerers have no vectors | [V1](../optimizations/loops.md) |
+| `sift` | Lets a loop that looks for a place where some bytes fit ask for [32 places at a time](vectors.md#loops-that-look-for-a-place). It comes with `lanes` too | [L13](../optimizations/loops.md) |
 | `seek` | Lets a loop that looks for a byte ask for [eight of them at a time](reduction.md#a-byte-that-a-loop-looks-for). The loop has to read one byte of the memory a turn and do nothing else | [L13](../optimizations/loops.md) |
 | `assured` | Asks [in front of a loop](assured.md) whether all its addresses are inside, and takes a copy of the loop without those checks if they are | [K1, L7](../optimizations/loops.md) |
 
@@ -605,7 +606,7 @@ These passes change how functions call each other.
 | `given` | Drops an input of a function if every call gives it the same number or nobody reads it, and the function has no [reference](references.md#in-the-passes). It gets a literal instead | [I3](../optimizations/program.md) |
 | `embed` | Writes a function with up to 20 blocks in the place of the calls to it, if it is light or [has few of them](embed.md). It may call others, but not itself, and no edge may lead back | [I1](../optimizations/program.md) |
 | `spare` | The same as `embed` for a module that [has to stay short](embed.md#a-module-that-stays-short) | [I1](../optimizations/program.md) |
-| `absorb` | Does what `embed` does, with [higher limits for a small module](embed.md#small-modules) | [I1](../optimizations/program.md) |
+| `absorb`, `lighten` | Do what `embed` does, with [higher limits for a small module](embed.md#small-modules). Only `lanes` brings the second one | [I1](../optimizations/program.md) |
 | `move` | Writes a function in the place of the only call or [tail call](tails.md) to it, if nothing else needs it, or of each tail call if it only returns what it gets | [C9](../optimizations/values.md) |
 | `bring` | The same as `move`, but a function [with a loop](webassembly.md#a-loop-that-stays-a-function) can stay a function | [C9](../optimizations/values.md) |
 | `jumps`, `loop` | `jumps` replaces a [triangular sum](reduction.md#triangular-sum) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
@@ -651,8 +652,7 @@ the rest of its code, and `ranges` knows more behind the test in front of it. Th
 literal 0 has to stand in the block of the check. So `ranges` comes first, since it
 writes one there for a test that always fails.
 
-In the report `inline`, `embed`, `spare`, `absorb`, `move`, `bring`, `jumps` and `loop` count
-calls, `thread` counts edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
+In the report `inline`, `embed`, `spare`, `absorb`, `lighten`, `move`, `bring`, `jumps` and `loop` count calls, `thread` counts edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
 a function loses, its calls that give less and the load, and `unread` the same for results.
 `answers` counts the numbers behind calls. `uncalled` reports 1 per function removed.
 `too large` means a function would exceed 131,072 bytes of cells or 4,096 blocks,
