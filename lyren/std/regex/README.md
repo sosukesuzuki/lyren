@@ -232,6 +232,8 @@ expressions would take.
   can be in together, before there is any text. If these are more than 1,000, or have more
   than 65,536 cells with one for each class of bytes, they fail with `too_large`. An
   expression such as `(a|b)*a(a|b){12}` has too many, since it remembers twelve letters.
+  The same goes for states that take more than 520,000 words, as those of
+  `(?:[ab]?){990}` do. The two expressions forget what they have learned.
 
 ## How it searches
 
@@ -281,13 +283,22 @@ made to be slow. On the first ones the library is 6.3 times as fast as the one b
 where `regex` of Rust has 4.8, Node 3.3 and Go 0.4. Rust is ahead on short lines and on
 searches for fixed words.
 
-A search needs some 3,300 slots of an arena, and the table has 2 MB at most. `fold`, `split`
-and `replace` need up to some 30,000 more for the matches that they find at once, and a
-trace up to some sixty times the root of its bytes. An expression such as `.*a|b`, which
-would read the text again for each match, keeps three slots for each one instead. `backtrack` takes two for each
-place that it may come back to, so `\w+` on a long word takes two for a letter.
+It pays for that with storage. These are slots of an arena, which gets none back:
+
+| What | Slots |
+| --- | --- |
+| A small expression | From some 3,300 |
+| The same after 32 KB of text | Up to some 30,000 more, for the entries for two classes |
+| `fold`, `split` and `replace` | Up to some 30,000 more. If these are refused they go match by match, and fail only if what is left of the arena is too little for that |
+| A start or groups that need a trace | They grow with the root of its bytes and with the open ways. `\w{64}\b` takes about 180,000 on 1 MB |
+| An expression such as `.*a\|b` in `fold` | Three for each match of a line, to stay linear, and the arena counts up to four times that. A refusal is `oom` |
+| An expression with very many states | Its table grows to 520,000 words, or until it has used up the arena |
+| `backtrack` | Two for each place that it may come back to, and the arena counts up to four times that |
+
+So give an expression with many states an arena of its own.
 
 A program with `occurs` has about 23,000 of the 65,520 nodes of a
 [unit](../core.md#what-the-language-lacks), and one with `fold`, `split` or `replace` 26,000
-to 28,000. [Both engines](../../../tests/next/regex/engines.lyr) fit into one. With most
-functions of both and `hash_map` beside them, the generator runs out of fuel.
+to 28,000. [Both engines](../../../tests/next/regex/engines.lyr) fit into one, but take some
+490 KB of the 524,288 bytes that the [generator](../../generate/limits.md) can write. With
+`together` or `hash_map` beside them a program can be too large.

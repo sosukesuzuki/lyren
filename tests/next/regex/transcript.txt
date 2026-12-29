@@ -153,6 +153,7 @@ other than é: 0-3;
 other than (?s:.)*(?:\b|\B)(?s:.)*: 
 words other than abc|xyz: 0-2;2-3;4-7;8-10;10-11;
 twelve characters: the expression needs too much room at offset 0
+the second time: the expression needs too much room at offset 0
 a{999}: they fit
 a{1000}: the expression needs too much room at offset 0
 770 characters: they fit
@@ -303,6 +304,8 @@ $ exec --native tight.lyr
 3997-4000
 399997-400000
 399998-399999 399999-400000
+true 2000
+2000 0
 none
 value ()
 [0]

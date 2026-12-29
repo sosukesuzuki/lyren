@@ -94,6 +94,7 @@ let place : string -> hit -> string :=
 let limits : () -> () / alloc, fail oom, fail problem, log, state, diverge :=
   | () -> (
     size "twelve characters" "(?:a|b)*a(?:a|b){12}" "a.*";
+    twice "(?:[ab]?){990}";
     size "a{999}"  "a{999}"  "a*";
     size "a{1000}" "a{1000}" "a*";
     let page := mut (builder.empty_in r);
@@ -114,6 +115,18 @@ let characters : u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diver
 
 let every :=
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!\"#%&',:;<=>@_`~"
+
+// A try that fails leaves no more room for the next one.
+let twice : str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form -> (
+    let near := mut (regex.parse_in r form);
+    let far  := mut (regex.parse_in r form);
+    let _    := with attempt problem
+      together.both_in r near far;
+    match with (attempt problem) (together.both_in r near far) with
+      | ok _    -> println "the second time: they fit"
+      | err why -> println "the second time: ${regex.message why}"
+  )
 
 let size :
   str -> str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=

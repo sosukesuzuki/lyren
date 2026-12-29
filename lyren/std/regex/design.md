@@ -134,7 +134,8 @@ an index into their callers. A target without vectors runs the same loop byte by
 - **A machine that goes backward.** Where most starts need a trace and there are many
   states, that of the engine before was better. `a[ab]{10}c|z` on random letters takes three times
   as long here. With 11 and 12 letters only this table fills up, and it takes 35 to 55 times
-  as long. From 13 on both do, and it takes twice as long.
+  as long. From 13 on both do, and it takes twice as long. `whole` went backward too. So
+  `.*a.{16}` takes hundreds of times as long there now, and `.{16}a.*` that much less.
 - **Code for one expression.** `comptime` cannot make a `regex`, which owns a vec. Such code
   would pay on short texts. Written by hand in Lyren it was 2.2 times as fast as this engine
   on `checks/identifier` and 6.3 times on `checks/instant`, but 0.8 times on `tokens/words`.

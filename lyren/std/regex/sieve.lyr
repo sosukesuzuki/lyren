@@ -129,7 +129,9 @@ let {pub} paid : u32 -> u32 -> u32 -> mut (vec u32) -> () / state :=
       | plan when plan = at_end -> ()
       | _ when cost ≤ credit + skipped ->
         put credit_at (least most_credit (credit + skipped - cost)) table
-      | plan when plan = shifted -> rest read table
+      | plan when plan = shifted ->
+        put plan_at plain table
+        put credit_at (word_in rest_at table + read) table
       | _                        -> take_up shifted table
 
 let most_credit : u32 := 8192

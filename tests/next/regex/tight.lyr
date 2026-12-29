@@ -31,6 +31,14 @@ let r4 := arena 1000000
 
 let r5 := arena 20000
 
+let r6 := arena 20000
+
+let r7 := arena 4700
+
+let r8 := arena 9000
+
+let r9 := arena 3000
+
 let main :=
   | () ->
     // No room for the entries for two classes, and none for the sample of a sieve.
@@ -38,7 +46,7 @@ let main :=
     often r2 raw "(a|b)+?(?:(ab)|ba){2}c?\b" "abcabcababab"
     // A trace goes over all of this text, for the start and for the groups.
     let page := mut (builder.empty_in r)
-    filled 200000 page
+    filled 200000 "ab" page
     let text  := builder.view page
     let x     := mut (regex.parse_in r3 raw "\w{3}\b")
     let few   := mut (regex.parse_in r5 raw "\w{3}\b")
@@ -48,6 +56,17 @@ let main :=
     let y   := mut (regex.parse_in r3 "(?:(a)|(b))*")
     let all := regex.groups_of (hit (from := 0, to := str.len text)) text y
     println "${told (regex.group 1 all)} ${told (regex.group 2 all)}"
+    // occurs needs no start, and fold does without a sweep.
+    let wide := mut (regex.parse_in r6 raw "\w{64}\b")
+    let each := mut (regex.parse_in r7 "ab")
+    let n    := regex.fold counted 0 front each
+    println "${regex.occurs text wide} ${n}"
+    let more := mut (builder.empty_in r)
+    filled 2000 "abx" more
+    let late := mut (regex.parse_in r8 "abc|b")
+    let void := mut (regex.parse_in r9 "ab")
+    let m    := regex.fold counted 0 (builder.view more) late
+    println "${m} ${regex.fold counted 0 "" void}"
     // States of some hundred ways fill the table again and again.
     let drawn := mut (builder.empty_in r)
     letters 20000 1 drawn
@@ -67,12 +86,15 @@ let found : u32 -> u32 -> str -> mut regex -> u32 / alloc, state, diverge :=
     | ok false -> found (left - 1) n text x
     | err _    -> found (left - 1) n text x
 
-let filled : u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
-  | 0 _    -> ()
-  | n page -> (
-    builder.add "ab" page;
-    filled (n - 1) page
+let filled : u32 -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | n part page -> (
+    builder.add part page;
+    filled (n - 1) part page
   )
+
+let counted : u32 -> hit -> u32 :=
+  | n _ -> n + 1
 
 let letters : u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
   | 0 _ _ -> ()

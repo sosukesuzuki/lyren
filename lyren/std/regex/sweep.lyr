@@ -7,7 +7,7 @@
 let env.core.(
   array.(slice, vec),
   bool.(bool, true),
-  effect.(diverge, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, ref),
   num.(u32, u64),
@@ -15,7 +15,7 @@ let env.core.(
   text.(bytes),
 )
 let env.std.(
-  regex.code.(append, class_at, nowhere, put, word, word_in),
+  regex.code.(append, class_at, fill, nowhere, put, word, word_in),
   regex.groups.(sharp, sharpen),
   regex.hits.(hit,     no_hit),
   regex.search.(first_from),
@@ -75,7 +75,7 @@ let {pub} batch : u32 -> bytes -> mut regex -> (u32, u32) / grows :=
     let (last, steps) := opened at x.inside[0]
     match at with
       | 0 ->
-        let all := u64 (steps + 8) * u64 (slice.len data)
+        let all := u64 (steps + 8) * u64 (slice.len data + 1)
         put singly_at 0 x.table
         put allowed_at (u32 (all & 0xffffffff) | 0 - least (u32 (all >> 32)) 1) x.table
       | _ -> ()
@@ -83,9 +83,7 @@ let {pub} batch : u32 -> bytes -> mut regex -> (u32, u32) / grows :=
     let sieve := least plan (word_in allowed_at x.table)
     (
       match greatest sieve (against at x.table) with
-        | 0 ->
-          let (size, next, long) := swept (begin for_all at data x) at last data x
-          settled size at next long last data x
+        | 0 -> tried at last data x
         | _ -> (0, searched 16 at last data x)
     )
   | _ _ _ -> (0, nowhere)
@@ -99,8 +97,19 @@ let against : u32 -> ref (vec u32) -> u32 :=
   | at table when word_in singly_at table ≤ at ∧ vec.len table < most_swept -> 0
   | _ table -> word_in allowed_at table
 
-// What a sweep has given up goes match by match, and so does a long stretch that needs a
-// trace, since that would keep all its matches.
+let tried : u32 -> u32 -> bytes -> mut regex -> (u32, u32) / grows :=
+  | at last data x -> match with (attempt oom) (in_one_pass at last data x) with
+    | ok both -> both
+    | err _ when 0 < word_in allowed_at x.table -> settled 0 at nowhere 1 last data x
+    | err _ -> fail (oom ())
+
+let in_one_pass : u32 -> u32 -> bytes -> mut regex -> (u32, u32) / grows :=
+  | at last data x ->
+    let (size, next, long) := swept (begin for_all at data x) at last data x
+    settled size at next long last data x
+
+// What a sweep has given up or has no storage for goes match by match, and so does a long
+// stretch that needs a trace, since that would keep all its matches.
 let settled :
   u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut regex -> (u32, u32) / grows :=
   | size at next long last data x ->
@@ -116,10 +125,12 @@ let settled :
         (size, next)
 
 // Forget the hits. The answer is where the last one has ended if it is one of this text,
-// and how many steps the expression has.
-let opened : u32 -> mut parts -> (u32, u32) / state :=
+// and how many steps the expression has. The hits of searched get their room before a
+// sweep can take it.
+let opened : u32 -> mut parts -> (u32, u32) / grows :=
   | at p ->
     let last := hit_in (least at 1 * vec.len p.found - 1) p.found
+    fill (16 - least 16 (vec.capacity p.found)) no_hit p.found
     vec.truncate 0 p.found
     vec.truncate 0 p.later
     (last.to, vec.len p.maker.code.steps)

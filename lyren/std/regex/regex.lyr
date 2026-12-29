@@ -75,9 +75,9 @@ let {pub} after :
 
 // Whether a match is somewhere in a text.
 let {pub} occurs : str -> mut regex -> bool / alloc, fail oom, state, diverge :=
-  | text x -> match first text x with
-    | some _ -> true
-    | none   -> false
+  | text x ->
+    let found := search.any_from 0 (str.bytes text) x
+    found.to < nowhere
 
 // Whether a match is all of a text. An expression that would rather take less can take
 // more for that.

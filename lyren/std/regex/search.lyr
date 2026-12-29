@@ -21,6 +21,12 @@ let env.std.(
 )
 
 let {pub} first_from : u32 -> bytes -> mut regex -> hit / grows :=
+  | at data x -> match any_from at data x with
+    | one when one.to = blurred -> sharpen for_first one.from data x
+    | one -> one
+
+// The same without a trace, so the hit may be blurred.
+let {pub} any_from : u32 -> bytes -> mut regex -> hit / grows :=
   | at data _ when slice.len data < at -> no_hit
   | at data x -> match planned at data x with
     | plan when plan < at_start ->
@@ -44,8 +50,7 @@ let searched : u32 -> u32 -> u32 -> bytes -> mut regex -> hit / grows :=
     let (from, to, stop) := walk here start start nowhere clear data x
     paid (start - at) (stop + 1 - start) (20 + 40 * (to >> 31)) x.table
     match to with
-      | _ when to = nowhere -> first_from (stop + 1) data x
-      | _ when to = blurred -> sharpen for_first from data x
+      | _ when to = nowhere -> any_from (stop + 1) data x
       | _                   -> hit (from := from, to := to)
 
 // The match that a search in a mode finds from one offset alone.

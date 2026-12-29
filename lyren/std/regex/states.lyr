@@ -231,6 +231,13 @@ let forget : mut (vec u32) -> () / state, diverge :=
     put root_at unknown table
     overwrite starts_at (word_in places_at table) unknown table
 
+// Make the states what they are in a new expression.
+let {pub} cool : mut (vec u32) -> () / state, diverge :=
+  | table ->
+    put cold_at first_rest table
+    put paired_at 0 table
+    forget table
+
 // Count some bytes that a search has read. Once these are enough, the table starts anew
 // with the longer rows.
 let {pub} warm_up : u32 -> mut (vec u32) -> () / state, diverge :=

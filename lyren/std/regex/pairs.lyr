@@ -19,7 +19,7 @@ let env.std.(
     code, done, empty_set, fill, fork, pass, put, set, set_number, step, take,
     with_bytes, word_in
   ),
-  regex.states.(advance, in_table, maker, most_words, started),
+  regex.states.(advance, cool, in_table, maker, most_words, started),
   regex.table.(for_ends),
   regex.tree.(between, grows, least, problem, push, reads, too_large),
 )
@@ -72,6 +72,8 @@ let {pub} code_in :
     )
     let _ := number_of 0 (0, 0) x.classes
     name_bytes 0 one.code.classes other.code.classes x
+    cool near
+    cool far
     begin 0 one other near far x
     explore 0 0 (vec.len near + vec.len far + most_words) wanted one other near far x
     written p x
