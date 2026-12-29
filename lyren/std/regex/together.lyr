@@ -12,8 +12,8 @@ let env.std.(
   regex.(regex),
   regex.pairs,
   regex.pairs.(both_match, only_first, rule),
+  regex.states.(regex_in),
   regex.tree.(problem),
-  vec,
 )
 
 // An expression for the texts that two others both match.
@@ -34,7 +34,8 @@ let made_in :
   provider -> rule -> mut regex -> mut regex ->
     regex / alloc, fail oom, fail problem, state, diverge :=
   | p wanted one other when 0 < vec.len one.inside ∧ 0 < vec.len other.inside -> (
-    let c := pairs.code_in p wanted one.inside[0].machine other.inside[0].machine;
-    regex.hold p (vec.empty_in p ()) 0 c
+    let c := pairs.code_in
+      p wanted one.inside[0].maker other.inside[0].maker one.table other.table;
+    regex_in p (vec.empty_in p ()) 0 c
   )
   | _ _ _ _ -> fail (oom ())

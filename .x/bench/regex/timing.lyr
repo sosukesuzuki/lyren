@@ -1,0 +1,68 @@
+// What both runners share: the arguments, the input, its lines and the clock. See
+// README.md.
+let env.core.(
+  array.(slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(host.(argument, gather_input, now), io.(println))
+
+let {pub} word : u32 -> string / io :=
+  | n -> match argument n with
+    | some text -> text
+    | none      -> ""
+
+// Read the input, and where each of its lines ends.
+let {pub} read :
+  mut (vec u8) -> mut (vec u32) -> () / alloc, fail oom, io, state, diverge :=
+  | data ends -> (
+    let _ := gather_input data;
+    line_ends 0 (vec.view data) ends
+  )
+
+let line_ends : u32 -> bytes -> mut (vec u32) -> () / alloc, state, diverge :=
+  | at data ends when at < slice.len data -> (
+    match data[at] with
+      | 10 -> (
+        let _ := vec.push at ends;
+        ()
+      )
+      | _  -> ();
+    line_ends (at + 1) data ends
+  )
+  | _ _ _ -> ()
+
+let {pub} text_of : bytes -> str :=
+  | data -> match str.from_utf8 data with
+    | ok text -> text
+    | err _   -> ""
+
+// An answer with one more number in it.
+let {pub} mixed : u32 -> u32 -> u32 :=
+  | sum n -> sum * 31 + n + 1
+
+let {pub} with_words : u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | n sum xs when n < slice.len xs -> with_words (n + 1) (mixed sum xs[n]) xs
+  | _ sum _ -> sum
+
+let {pub} with_bytes : u32 -> u32 -> bytes -> u32 / diverge :=
+  | n sum xs when n < slice.len xs -> with_bytes (n + 1) (mixed sum (u32 xs[n])) xs
+  | _ sum _ -> sum
+
+// The nanoseconds of the shortest of at least five rounds that take 100 ms together.
+let {pub} shortest : u32 -> u64 -> u64 -> (() -> u32 / e) -> u64 / clock, diverge, e :=
+  | rounds spent best _ when 4 < rounds ∧ 100000000 < spent -> best
+  | rounds spent best work -> (
+    let start := now ();
+    let _     := work ();
+    match now () - start with
+      | took when took < best -> shortest (rounds + 1) (spent + took) took work
+      | took -> shortest (rounds + 1) (spent + took) best work
+  )
+
+let env.module := env.timing

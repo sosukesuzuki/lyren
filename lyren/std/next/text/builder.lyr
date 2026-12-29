@@ -16,7 +16,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
-let env.std.(num.shortest, vec)
+let env.std.num.shortest
 
 let {pub} builder := (octets : vec u8,)
 
@@ -115,7 +115,13 @@ let start : u32 -> u32 -> slice u8 -> u32 :=
     | some c when c & 192 = 128 -> start (n - 1) (at - 1) octets
     | _                         -> at
 
+// To push one byte takes a quarter of the work of appending it.
 let put : slice u8 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | part b when 0 < slice.len part ∧ slice.len part < 2 -> (
+    match vec.push part[0] b.octets with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
   | part b -> match vec.append part b.octets with
     | ok _  -> ()
     | err _ -> fail (oom ())

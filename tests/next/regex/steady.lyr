@@ -1,0 +1,72 @@
+// Expressions that made a search read the text again for each match, on long texts.
+// With that these lines would take many minutes. The numbers follow from the text.
+let env.core.(
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  text.(str),
+)
+let env.std.(
+  io.(println),
+  regex,
+  regex.(hit, problem),
+  text.builder,
+  text.builder.(builder),
+)
+
+let r     := arena 400000000
+
+let small := arena 100000
+
+let main :=
+  | () ->
+    let page := mut (builder.empty_in r)
+    added 1000000 "b" page
+    let text := builder.view page
+    over ".*a|b"       text
+    over "b*a|b"       text
+    over "(?:bb)*a|bb" text
+    over "b+a|"        text
+    over ".*.*=.*;"    text
+    short "bbc|b"    text
+    short "^b*c|b"   text
+    short "b{10}c|b" text
+    over "b+c$" text
+    // Each match has a way that reads far ahead, so a sweep would have too many states.
+    let words := mut (builder.empty_in r)
+    added 4000 "a bb ccc dddd eeeee ffffff " words
+    added 4000 "gg h iiii jjj kkkkkkk " words
+    over raw "\w+(?:.{0,400}#)?" (builder.view words)
+    // These lines make each batch start behind a sieve that then does not pay.
+    let lines := mut (builder.empty_in r)
+    added 12 "x\n" lines
+    let line := mut (builder.empty_in r)
+    builder.add "x" line
+    added 99 "y" line
+    added 110000 (builder.view line) lines
+    over "x.*a|x" (builder.view lines)
+
+let added : u32 -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | n part page -> (
+    builder.add part page;
+    added (n - 1) part page
+  )
+
+let over : str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form text ->
+    let x     := mut (regex.parse_in r form)
+    let hits  := regex.fold  (| (n : u32) (_ : hit) -> n + 1) 0 text x
+    let parts := regex.split (| (n : u32) (_ : str) -> n + 1) 0 text x
+    let page  := mut (builder.empty_in r)
+    regex.replace "<$0>" text x page
+    let size := str.len (builder.view page)
+    println "${form}: ${hits} matches, ${parts} parts, ${size} bytes"
+
+// No way ends in this text either, but these need not keep their matches for that.
+let short : str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form text ->
+    let x    := mut (regex.parse_in small form)
+    let hits := regex.fold (| (n : u32) (_ : hit) -> n + 1) 0 text x
+    println "${form}: ${hits} matches with little storage"

@@ -1,4 +1,4 @@
-// env.std.regex.code: the steps of an expression, see README.md.
+// env.std.regex.code: the steps of an expression, see design.md.
 //
 // Bytes that no set of the expression tells apart have one class, so a machine has a
 // row of a few entries for each state and not one of 256.
@@ -7,18 +7,14 @@ let env.core.(
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, mut, provider, ref),
-  num.(u32, u64, u8),
-  text.(bytes),
+  mem.(mut, provider, ref),
+  num.(u32, u64),
   result.(err, ok),
+  text.(bytes),
 )
-let env.std.(
-  regex.classes.(is_word),
-  regex.tree.(
-    between, edge, least, line_end, line_start, no_word_edge, text_end, text_start,
-    trial, word_edge
-  ),
-  vec,
+let env.std.regex.tree.(
+  between, edge, grows, least, line_end, line_start, no_word_edge, push, text_end,
+  text_start, trial, word_edge
 )
 
 // take goes on if the byte is in a set and fork has a first and a second way. note keeps
@@ -43,97 +39,131 @@ let {pub} set := (
 
 let {pub} empty_set : set := set (first := 0, second := 0, third := 0, fourth := 0)
 
-// bytes has the class of each byte, then for each class what an edge asks for, and then
-// for each set a row that says which classes are in it. The last class is the one of no
-// byte, and width is how many there are. The steps that lead to step n are those of
-// into from into[n] up to into[n + 1].
+// classes has the class of each byte, then the kind of each class, and then for each set
+// a row that says which classes are in it. Class 0 is the one of no byte, and width is
+// how many there are.
 let {pub} code := (
-  entry : u32,
-  width : u32,
-  steps : vec step,
-  bytes : vec u8,
-  into  : vec u32
+  entry   : u32,
+  width   : u32,
+  steps   : vec step,
+  classes : vec u32
 )
 
-let {pub} step_at : u32 -> ref code -> step :=
-  | n c when n < vec.len c.steps -> c.steps[n]
-  | _ _ -> done
+// What stands for no offset, and what a row gives behind its end.
+let {pub} nowhere : u32 := 0xffffffff
 
-// Whether every match starts where the text does.
-let {pub} starts_text : u32 -> ref code -> bool / diverge :=
-  | n c -> match step_at n c with
-    | note (_, next)           -> starts_text next c
-    | pass (text_start, _)     -> true
-    | pass (between (1, _), _) -> true
-    | _                        -> false
+let {pub} word : u32 -> slice u32 -> u32 :=
+  | n xs when n < slice.len xs -> xs[n]
+  | _ _ -> nowhere
 
-let {pub} class_of : u8 -> ref code -> u32 :=
-  | byte c -> byte_in (u32 byte) c.bytes
+let {pub} peek : u32 -> mut (slice u32) -> u32 / state :=
+  | n xs when n < slice.len xs -> xs[n]
+  | _ _ -> nowhere
 
-// What an edge asks for: 0 for no byte, 1 for a line feed, 2 for a letter of a word, 4
-// for a byte within a character and 3 for any other one. What no edge asks for is a 3 too.
-let {pub} kind_of : u32 -> ref code -> u32 :=
-  | class c -> byte_in (256 + class) c.bytes
-
-// What an edge asks for on the two sides of an offset.
-let {pub} kind_before : u32 -> bytes -> ref code -> u32 :=
-  | 0 _ c     -> outside c
-  | at data c -> kind_at (at - 1) data c
-
-let {pub} kind_at : u32 -> bytes -> ref code -> u32 :=
-  | at data c when at < slice.len data -> kind_of (class_of data[at] c) c
-  | _ _ c -> outside c
-
-// No byte has the last class.
-let outside : ref code -> u32 :=
-  | c when 0 < c.width -> kind_of (c.width - 1) c
-  | _                  -> 0
-
-// Whether an edge is between what stands on the two sides. No place within a character
-// is one of any kind.
-let {pub} holds : edge -> (u32, u32) -> bool :=
-  | text_start (0, _) -> true
-  | text_end (_, 0)   -> true
-  | (between (a, b)) (before, after) -> (
-    let one   := a >> (before & 31);
-    let other := b >> (after & 31);
-    decide_bool (one & other & 1 = 1)
+let {pub} poke : u32 -> u32 -> mut (slice u32) -> () / state :=
+  | n x xs when n < slice.len xs -> (
+    xs[n] := x;
   )
-  | line_start (before, _) when before < 2 -> true
-  | line_end (_, after) when after < 2     -> true
-  | word_edge (2, 2)    -> false
-  | word_edge (2, _)    -> true
-  | word_edge (_, 2)    -> true
-  | no_word_edge (_, 4) -> false
-  | no_word_edge (2, 2) -> true
-  | no_word_edge (2, _) -> false
-  | no_word_edge (_, 2) -> false
-  | no_word_edge _      -> true
-  | _ _                 -> false
-
-let {pub} accepts : u32 -> u32 -> ref code -> bool :=
-  | set class c -> match byte_in (256 + c.width * (set + 1) + class) c.bytes with
-    | 0 -> false
-    | _ -> true
-
-// The steps that lead to a step go up to into_at (n + 1).
-let {pub} into_at : u32 -> ref code -> u32 :=
-  | n c -> word_in n c.into
-
-let byte_in : u32 -> ref (vec u8) -> u32 :=
-  | n xs when n < vec.len xs -> u32 xs[n]
-  | _ _ -> 0
+  | _ _ _ -> ()
 
 let {pub} word_in : u32 -> ref (vec u32) -> u32 :=
   | n xs when n < vec.len xs -> xs[n]
   | _ _ -> 0
 
-let {pub} same : set -> set -> bool :=
-  | x y -> (
-    let one   := (x.first ^ y.first) | (x.second ^ y.second);
-    let other := (x.third ^ y.third) | (x.fourth ^ y.fourth);
-    decide_bool (one | other = 0)
+let {pub} put : u32 -> a -> mut (vec a) -> () / state :=
+  | n x xs when n < vec.len xs -> (
+    xs[n] := x;
   )
+  | _ _ _ -> ()
+
+let {pub} append : slice u32 -> mut (vec u32) -> () / grows :=
+  | more xs -> match vec.append more xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// So many times an element, behind those of a vec.
+let {pub} fill : u32 -> a -> mut (vec a) -> () / grows :=
+  | 0 _ _  -> ()
+  | n x xs -> match vec.push x xs with
+    | ok _  -> fill (n - 1) x xs
+    | err _ -> fail (oom ())
+
+// One word at all places from n up to a stop.
+let {pub} overwrite : u32 -> u32 -> u32 -> mut (vec u32) -> () / state, diverge :=
+  | n stop x xs when n < stop -> (
+    put n x xs;
+    overwrite (n + 1) stop x xs
+  )
+  | _ _ _ _ -> ()
+
+let {pub} step_at : u32 -> slice step -> step :=
+  | n steps when n < slice.len steps -> steps[n]
+  | _ _ -> done
+
+// Whether every match starts where the text does.
+let {pub} starts_text : u32 -> slice step -> bool / diverge :=
+  | n steps -> match step_at n steps with
+    | note (_, next)           -> starts_text next steps
+    | pass (text_start, _)     -> true
+    | pass (between (1, _), _) -> true
+    | _                        -> false
+
+// The class of the byte at an offset. The one in front of offset 0 is no byte either.
+let {pub} class_at : u32 -> bytes -> slice u32 -> u32 :=
+  | at data classes when at < slice.len data -> word (u32 data[at]) classes
+  | _ _ _ -> 0
+
+// What an edge asks for: 0 for no byte, 1 for a line feed, 2 for a letter of a word, 4
+// for a byte within a character and 3 for any other one. Of the first three, what no edge
+// asks for is a 3 too.
+let {pub} kind_of : u32 -> slice u32 -> u32 :=
+  | class classes -> word (256 + class) classes
+
+let {pub} inside : u32 := 4
+
+// Where the row of a set starts among the classes.
+let {pub} row_of : u32 -> u32 -> u32 :=
+  | set width -> 256 + width * (set + 1)
+
+// Whether an edge is between the kinds on its two sides.
+let {pub} holds : edge -> u32 -> u32 -> bool :=
+  | text_start 0 _ -> true
+  | text_end _ 0   -> true
+  | (between (a, b)) before after ->
+    decide_bool (a >> (before & 31) & b >> (after & 31) & 1 = 1)
+  | line_start before _       -> before < 2
+  | line_end _ after          -> after < 2
+  | word_edge before after    -> parts_words before after
+  | no_word_edge before after -> after < inside ∧ ¬(parts_words before after)
+  | _ _ _ -> false
+
+let parts_words : u32 -> u32 -> bool :=
+  | 2 2 -> false
+  | 2 _ -> true
+  | _ 2 -> true
+  | _ _ -> false
+
+// The number of a set among some, which is none below n. Equal sets have one.
+let {pub} set_number : u32 -> set -> mut (vec set) -> u32 / grows :=
+  | n s sets when n < vec.len sets ∧ is_empty (apart s sets[n]) -> n
+  | n s sets when n < vec.len sets -> set_number (n + 1) s sets
+  | n s sets -> (
+    push s sets;
+    n
+  )
+
+let is_empty : set -> bool :=
+  | s -> decide_bool (s.first | s.second | s.third | s.fourth = 0)
+
+// The bytes that only one of the two has.
+let {pub} apart : set -> set -> set :=
+  | x y ->
+    set (
+      first  := x.first  ^ y.first,
+      second := x.second ^ y.second,
+      third  := x.third  ^ y.third,
+      fourth := x.fourth ^ y.fourth
+    )
 
 let {pub} with_bytes : u32 -> u32 -> set -> set :=
   | from to s ->
@@ -147,274 +177,134 @@ let {pub} with_bytes : u32 -> u32 -> set -> set :=
 // The bits of the 64 bytes from base on that lie from one byte to another one.
 let bits : u32 -> u32 -> u32 -> u64 :=
   | base from to when to < base ∨ base + 63 < from -> 0
-  | base from to when from < base -> ones 0 (least (to - base) 63)
-  | base from to -> ones (from - base) (least (to - base) 63)
-
-let ones : u32 -> u32 -> u64 :=
-  | low high when low < 64 ∧ high < 64 -> (
-    let all : u64 := 0xffffffffffffffff;
-    (all << low) & (all >> (63 - high))
-  )
-  | _ _ -> 0
+  | base from to ->
+    let all : u64 := 0xffffffffffffffff
+    all << (from - least from base & 63) & all >> (63 - least (to - base) 63 & 63)
 
 // The code for some steps, which goes on where the entry says.
-let {pub} ready :
-  provider -> u32 -> vec step -> mut (vec set) ->
-    code / alloc, fail oom, state, diverge :=
-  | p entry steps sets -> (
-    let bytes := mut (vec.empty_in p ());
-    let into  := mut (vec.empty_in p ());
-    let count := sort_bytes p steps sets bytes;
-    turn_round steps into;
-    code (
-      entry := entry,
-      width := count + 1,
-      steps := steps,
-      bytes := bytes,
-      into  := into
-    )
-  )
+let {pub} ready : provider -> u32 -> vec step -> ref (vec set) -> code / grows :=
+  | p entry steps sets ->
+    let kinds   := asked 0 16 (vec.view steps)
+    let parts   := mut (vec.empty_in p ())
+    let classes := mut (vec.empty_in p ())
+    push empty_set parts
+    push (with_bytes 0 255 empty_set) parts
+    part_by_kinds kinds parts
+    part_by_sets 0 sets parts
+    number 0 0 parts classes
+    name_kinds 0 kinds parts classes
+    fill_rows 0 0 sets parts classes
+    code (entry := entry, width := vec.len parts, steps := steps, classes := classes)
 
-// Give each byte its class. Two bytes share one if they are in the same sets, and the
-// edges ask for a line feed, for the letters of a word and for the bytes within a
-// character. The answer is how many classes there are beside the one of no byte.
-let sort_bytes :
-  provider -> ref (vec step) -> mut (vec set) -> mut (vec u8) ->
-    u32 / alloc, fail oom, state, diverge :=
-  | p steps sets bytes -> (
-    let size  := vec.len sets;
-    let kinds := asked 0 0 steps;
-    let line  := with_bytes 10 10 empty_set;
-    let word  :=
-      empty_set
-        |> with_bytes 48 57
-        |> with_bytes 65 90
-        |> with_bytes 95 95
-        |> with_bytes 97 122;
-    also (asks 1 kinds) line sets;
-    also (asks 2 kinds) word sets;
-    also (asks 4 kinds) (with_bytes 128 191 empty_set) sets;
-    let seen := mut (vec.empty_in p ());
-    vec.grow 256 (| (_ : u32) -> u8 0) bytes;
-    vec.grow 512 (| (_ : u32) -> 0) seen;
-    let count := parted 0 1 sets seen bytes;
-    remember 256 seen bytes;
-    kinds_from 0 count kinds seen bytes;
-    rows_from 0 0 size count sets seen bytes;
-    count
-  )
-
-// A bit for each kind that an edge tells from any other byte. What is within a character is
-// one for a place that is no edge of a word.
-let asked : u32 -> u32 -> ref (vec step) -> u32 :=
-  | n kinds steps when n < vec.len steps -> (
+// A bit for each kind that an edge tells from any other byte.
+let asked : u32 -> u32 -> slice step -> u32 / diverge :=
+  | n kinds steps when n < slice.len steps ->
     let more := match steps[n] with
-      | pass (text_start,   _)   -> 1
-      | pass (text_end,     _)   -> 1
-      | pass (line_start,   _)   -> 3
-      | pass (line_end,     _)   -> 3
-      | pass (word_edge,    _)   -> 4
-      | pass (no_word_edge, _)   -> 20
+      | pass (text_start, _)     -> 1
+      | pass (text_end,   _)     -> 1
+      | pass (line_start, _)     -> 3
+      | pass (line_end,   _)     -> 3
       | pass (between (a, b), _) -> (told a | told b)
-      | _                        -> 0;
+      | pass _ -> 4
+      | _      -> 0
     asked (n + 1) (kinds | more) steps
-  )
   | _ kinds _ -> kinds
 
 // The kinds that one side of an edge tells from any other byte.
 let told : u32 -> u32 :=
-  | side -> match side & 8 with
-    | 0 -> side
-    | _ -> side ^ 31
+  | side when side & 8 = 0 -> side
+  | side -> side ^ 31
 
-let asks : u32 -> u32 -> bool :=
-  | kind kinds -> match (kinds >> (kind & 31)) & 1 with
-    | 0 -> false
-    | _ -> true
+let part_by_kinds : u32 -> mut (vec set) -> () / grows :=
+  | kinds parts ->
+    part_by 1 (bytes_of (as_asked kinds 1)) parts
+    part_by 1 (bytes_of (as_asked kinds 2)) parts
+    part_by 1 (bytes_of inside) parts
 
-let also : bool -> set -> mut (vec set) -> () / alloc, fail oom, state :=
-  | true s sets -> (
-    match vec.push s sets with
-      | ok _  -> ()
-      | err _ -> fail (oom ())
+let bytes_of : u32 -> set :=
+  | 1 -> with_bytes 10 10 empty_set
+  | 2 -> with_bytes 48 57 (set (..empty_set, second := 0x07fffffe87fffffe))
+  | 4 -> with_bytes 128 191 empty_set
+  | _ -> empty_set
+
+let as_asked : u32 -> u32 -> u32 :=
+  | kinds kind when kinds >> (kind & 31) & 1 = 1 -> kind
+  | _ _ -> 3
+
+let part_by_sets : u32 -> ref (vec set) -> mut (vec set) -> () / grows :=
+  | n sets parts when n < vec.len sets ->
+    part_by 1 sets[n] parts
+    part_by_sets (n + 1) sets parts
+  | _ _ _ -> ()
+
+// Make two classes of each one from n on that has bytes in a set and others beside it.
+let part_by : u32 -> set -> mut (vec set) -> () / grows :=
+  | n s parts when n < vec.len parts ->
+    let within := common s parts[n]
+    let beside := apart within parts[n]
+    match is_empty within ∨ is_empty beside with
+      | true  -> ()
+      | false -> (
+        put n within parts;
+        push beside parts
+      )
+    part_by (n + 1) s parts
+  | _ _ _ -> ()
+
+let common : set -> set -> set :=
+  | x y ->
+    set (
+      first  := x.first  & y.first,
+      second := x.second & y.second,
+      third  := x.third  & y.third,
+      fourth := x.fourth & y.fourth
+    )
+
+// The class of each byte from one on. Most have that of the byte before.
+let number : u32 -> u32 -> ref (vec set) -> mut (vec u32) -> () / grows :=
+  | 256 _ _ _ -> ()
+  | byte n parts classes when n < vec.len parts -> (
+    match has byte parts[n] with
+      | true  -> (
+        push n classes;
+        number (byte + 1) n parts classes
+      )
+      | false -> number byte (n + 1) parts classes
   )
-  | false _ _   -> ()
-
-// Part each class by the sets from n on. count is how many classes there are.
-let parted :
-  u32 -> u32 -> ref (vec set) -> mut (vec u32) -> mut (vec u8) ->
-    u32 / state, diverge :=
-  | n count sets seen bytes when n < vec.len sets -> (
-    let s := sets[n];
-    forget 0 seen;
-    let more := by_set 0 s 0 seen bytes;
-    parted (n + 1) more sets seen bytes
-  )
-  | _ count _ _ _ -> count
-
-let forget : u32 -> mut (vec u32) -> () / state, diverge :=
-  | n seen when n < vec.len seen -> (
-    seen[n] := 0;
-    forget (n + 1) seen
-  )
-  | _ _ -> ()
-
-let by_set :
-  u32 -> set -> u32 -> mut (vec u32) -> mut (vec u8) -> u32 / state, diverge :=
-  | byte s count seen bytes when byte < vec.len bytes -> (
-    let old := u32 bytes[byte] * 2;
-    let key := match has byte s with
-      | true  -> old + 1
-      | false -> old;
-    let (class, more) := numbered key count seen;
-    put_byte byte class bytes;
-    by_set (byte + 1) s more seen bytes
-  )
-  | _ _ count _ _ -> count
+  | byte _ parts classes -> number byte 1 parts classes
 
 let has : u32 -> set -> bool :=
-  | byte s -> (
-    let word := match byte >> 6 with
+  | byte s ->
+    let part := match byte >> 6 with
       | 0 -> s.first
       | 1 -> s.second
       | 2 -> s.third
-      | _ -> s.fourth;
-    match (word >> (byte & 63)) & 1 with
-      | 0 -> false
-      | _ -> true
-  )
+      | _ -> s.fourth
+    0 < part >> (byte & 63) & 1
 
-let put_byte : u32 -> u32 -> mut (vec u8) -> () / state :=
-  | n x bytes when n < vec.len bytes ∧ x < 256 -> (
-    bytes[n] := u8 x;
-    ()
-  )
-  | _ _ _ -> ()
+let name_kinds : u32 -> u32 -> ref (vec set) -> mut (vec u32) -> () / grows :=
+  | n kinds parts classes when n < vec.len parts ->
+    push (as_asked kinds (kind_among parts[n])) classes
+    name_kinds (n + 1) kinds parts classes
+  | _ _ _ _ -> ()
 
-// The class for a key and how many there are now.
-let numbered : u32 -> u32 -> mut (vec u32) -> (u32, u32) / state :=
-  | key count seen -> match word_in key seen with
-    | 0     -> (
-      put_word key (count + 1) seen;
-      (count, count + 1)
-    )
-    | class -> (class - 1, count)
+let kind_among : set -> u32 :=
+  | s when is_empty s           -> 0
+  | s when meets (bytes_of 1) s -> 1
+  | s when meets (bytes_of 2) s -> 2
+  | s when meets (bytes_of 4) s -> 4
+  | _                           -> 3
 
-let {pub} put_word : u32 -> u32 -> mut (vec u32) -> () / state :=
-  | n x xs when n < vec.len xs -> (
-    xs[n] := x;
-    ()
-  )
-  | _ _ _ -> ()
+let meets : set -> set -> bool :=
+  | x y -> ¬(is_empty (common x y))
 
-// The first byte of each class goes to its place in seen.
-let remember : u32 -> mut (vec u32) -> ref (vec u8) -> () / state, diverge :=
-  | 0 _ _ -> ()
-  | left seen bytes -> (
-    put_word (byte_in (left - 1) bytes) (left - 1) seen;
-    remember (left - 1) seen bytes
-  )
-
-let kinds_from :
-  u32 -> u32 -> u32 -> ref (vec u32) -> mut (vec u8) ->
-    () / alloc, fail oom, state, diverge :=
-  | n count kinds seen bytes when n < count -> (
-    let kind := kind_like (word_in n seen);
-    push_byte (as_asked kinds kind) bytes;
-    kinds_from (n + 1) count kinds seen bytes
-  )
-  | _ _ kinds _ bytes -> push_byte (as_asked kinds 0) bytes
-
-let as_asked : u32 -> u32 -> u8 :=
-  | kinds kind when asks kind kinds ∧ kind < 256 -> u8 kind
-  | _ _ -> 3
-
-let kind_like : u32 -> u32 :=
-  | 10 -> 1
-  | byte when is_word byte  -> 2
-  | byte when byte >> 6 = 2 -> 4
-  | _                       -> 3
-
-let {pub} push : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
-  | x xs -> match vec.push x xs with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
-
-let push_byte : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
-  | x bytes -> match vec.push x bytes with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
-
-let rows_from :
-  u32 -> u32 -> u32 -> u32 -> ref (vec set) -> ref (vec u32) -> mut (vec u8) ->
-    () / alloc, fail oom, state, diverge :=
-  | n class size count sets seen bytes when n < size ∧ n < vec.len sets -> (
-    let s    := sets[n];
-    let mark := match class < count with
-      | true  -> has (word_in class seen) s
-      | false -> false;
-    let bit := match mark with
-      | true  -> u8 1
-      | false -> 0;
-    push_byte bit bytes;
-    match class with
-      | _ when class = count -> rows_from (n + 1) 0 size count sets seen bytes
-      | _                    -> rows_from n (class + 1) size count sets seen bytes
-  )
-  | _ _ _ _ _ _ _ -> ()
-
-// For each step where the ones that lead to it start, and then which they are.
-let turn_round :
-  ref (vec step) -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
-  | steps into -> (
-    let size := vec.len steps;
-    vec.grow (size + 1) (| (_ : u32) -> 0) into;
-    count_from 0 steps into;
-    let total := summed 0 (size + 1) into;
-    vec.grow (total - size - 1) (| (_ : u32) -> 0) into;
-    fill_from size steps into
-  )
-
-let count_from : u32 -> ref (vec step) -> mut (vec u32) -> () / state, diverge :=
-  | n steps into when n < vec.len steps -> (
-    let (one, other) := ways steps[n];
-    put_word one   (word_in one   into + 1) into;
-    put_word other (word_in other into + 1) into;
-    count_from (n + 1) steps into
-  )
-  | _ _ _ -> ()
-
-let ways : step -> (u32, u32) :=
-  | done              -> (0xffffffff, 0xffffffff)
-  | take (_, next)    -> (next,       0xffffffff)
-  | note (_, next)    -> (next,       0xffffffff)
-  | pass (_, next)    -> (next,       0xffffffff)
-  | probe (_, next)   -> (next,       0xffffffff)
-  | fork (one, other) -> (one, other)
-
-// The end of each row in place of its length. Filling it from there leaves its start.
-let summed : u32 -> u32 -> mut (vec u32) -> u32 / state, diverge :=
-  | n so_far into when n < vec.len into -> (
-    let sum := so_far + into[n];
-    into[n] := sum;
-    summed (n + 1) sum into
-  )
-  | _ so_far _ -> so_far
-
-let fill_from : u32 -> ref (vec step) -> mut (vec u32) -> () / state, diverge :=
-  | left steps into when 0 < left ∧ left - 1 < vec.len steps -> (
-    let n := left - 1;
-    let (one, other) := ways steps[n];
-    lead_to one   n into;
-    lead_to other n into;
-    fill_from n steps into
-  )
-  | _ _ _ -> ()
-
-let lead_to : u32 -> u32 -> mut (vec u32) -> () / state :=
-  | 0xffffffff _ _ -> ()
-  | to from into   -> (
-    let place := word_in to into - 1;
-    put_word to    place into;
-    put_word place from  into
-  )
+let fill_rows :
+  u32 -> u32 -> ref (vec set) -> ref (vec set) -> mut (vec u32) -> () / grows :=
+  | n class sets parts classes when n < vec.len sets ∧ class < vec.len parts ->
+    match meets sets[n] parts[class] with
+      | true  -> push 1 classes
+      | false -> push 0 classes
+    fill_rows n (class + 1) sets parts classes
+  | n _ sets parts classes when n < vec.len sets ->
+    fill_rows (n + 1) 0 sets parts classes
+  | _ _ _ _ _ -> ()

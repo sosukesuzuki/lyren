@@ -1,0 +1,52 @@
+// Expressions that have more ways than anybody can wait for, or a look back that fails
+// everywhere. Each of these searches has 200 steps for a byte. Only a reference uses them
+// up.
+let env.core.(
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(
+  io.(println),
+  regex.backtrack,
+  regex.backtrack.(hit, out_of_steps, problem),
+  text.builder,
+  text.builder.(builder),
+)
+
+let r := arena 400000000
+
+let main :=
+  | () ->
+    let page := mut (builder.empty_in r)
+    filled 100000 page
+    let text := builder.view page
+    over "(a|a)*b" text
+    over "(a+)+b"  text
+    over "(a*)*b"  text
+    over "a*a*a*b" text
+    over "(?=(?:a|aa)*b)a" text
+    over "(?=a*$)b"        text
+    over "(?<!b)a"         text
+    over "(?<=b|ab)a"      text
+    over raw "(a|a)*\1b"   text
+
+let over : str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form text ->
+    let x := mut (backtrack.parse_in r form)
+    match with (attempt out_of_steps) (backtrack.fold 20000000 counted 0 text x) with
+      | ok n  -> println "${form}: ${n} matches"
+      | err _ -> println "${form}: too few steps"
+
+let counted : u32 -> hit -> u32 :=
+  | n _ -> n + 1
+
+let filled : u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _    -> ()
+  | n page -> (
+    builder.add "a" page;
+    filled (n - 1) page
+  )

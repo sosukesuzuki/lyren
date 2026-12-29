@@ -2,30 +2,26 @@
 //
 // Both go through the same text at once, each as a machine that goes every way. A pair of
 // their states says all that can still come, so the pairs are the states of a machine for
-// both. Its ways become the steps of a new expression, where the longer match is the better
-// way.
+// both. Its ways become the steps of a new expression, where the longer match is the
+// better way.
 let env.core.(
+  arith.(div),
   array.(vec),
-  bool.(bool, decide_bool, false, true),
-  effect.(attempt, diverge, fail, state),
-  failure.(oom),
-  mem.(alloc, mut, provider, ref),
-  num.(u32, u64, u8),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  mem.(mut, provider, ref),
+  num.(u32),
   option.(none, option, some),
-  result.(err, ok),
 )
 let env.std.(
-  hash, hash_map,
-  hash_map.(hash_map),
   regex.code,
   regex.code.(
-    class_of, code, done, empty_set, fork, kind_of, pass, push, same, set, step, take,
+    code, done, empty_set, fill, fork, pass, put, set, set_number, step, take,
     with_bytes, word_in
   ),
-  regex.states,
-  regex.states.(finished, machine, matched),
-  regex.tree.(between, edge, problem, too_large),
-  vec,
+  regex.states.(advance, in_table, maker, most_words, started),
+  regex.table.(for_ends),
+  regex.tree.(between, grows, least, problem, push, reads, too_large),
 )
 
 // Which texts are wanted: those that both match, or those that only the first one does.
@@ -35,19 +31,18 @@ let {pub} rule := (
 )
 
 // Bytes that neither machine tells apart are one letter, and letter 0 is no byte. letters
-// has the letter of each byte, bytes the bytes of each letter and classes what a letter is
-// for the two.
+// has the letter of each byte, bytes the bytes of each letter and classes what a letter
+// is for the two.
 //
-// A state is a pair of theirs. starts has the ones in which a match can start, for each of
-// the first four things that an edge asks for. cells has for each state and letter the next
-// state and one more, or 0 if there is none. ends is added if a match can end in front of
-// the letter.
+// A state is a pair of theirs. starts has the ones in which a match can start, for each
+// of the first four things that an edge asks for. cells has for each state and letter the
+// next state and one more, or 0 if there is none. ends is added if a match can end in
+// front of the letter.
 let pairs := (
   letters : vec u32,
   bytes   : vec set,
   classes : vec (u32, u32),
   states  : vec (u32, u32),
-  known   : hash_map u64 u32,
   starts  : vec u32,
   cells   : vec u32
 )
@@ -60,461 +55,265 @@ let most_cells : u32 := 65536
 
 let most_steps : u32 := 65536
 
-// The new expression. It fails if the two have too many states together. Both machines
-// have to stop at a match again, whatever happens.
+// The new expression. It fails if the two have too many states together.
 let {pub} code_in :
-  provider -> rule -> mut machine -> mut machine ->
-    code / alloc, fail oom, fail problem, state, diverge :=
-  | p wanted one other -> (
-    states.stop_at_match false one;
-    states.stop_at_match false other;
-    let made := with attempt oom
-      tried p wanted one other;
-    states.stop_at_match true one;
-    states.stop_at_match true other;
-    match made with
-      | ok (some c) -> c
-      | ok none     -> fail (problem (at := 0, what := too_large))
-      | err _       -> fail (oom ())
-  )
-
-let tried :
-  provider -> rule -> mut machine -> mut machine ->
-    option code / alloc, fail oom, state, diverge :=
-  | p wanted one other -> (
+  provider -> rule -> mut maker -> mut maker -> mut (vec u32) -> mut (vec u32) ->
+    code / reads :=
+  | p wanted one other near far ->
     let x := mut (
       pairs (
         letters := vec.empty_in p (),
         bytes   := vec.empty_in p (),
         classes := vec.empty_in p (),
         states  := vec.empty_in p (),
-        known   := hash_map.empty_in p,
         starts  := vec.empty_in p (),
         cells   := vec.empty_in p ()
       )
-    );
-    let turns := one.table.turns + other.table.turns;
-    add_letter (one.code.width - 1, other.code.width - 1) x;
-    name_bytes 0 one.code other.code x;
-    begin 0 one other x;
-    let all := explored 0 wanted one other x;
-    match (all, one.table.turns + other.table.turns) with
-      | (true, now) when now = turns -> written p x
-      | _                            -> none
-  )
+    )
+    let _ := number_of 0 (0, 0) x.classes
+    name_bytes 0 one.code.classes other.code.classes x
+    begin 0 one other near far x
+    explore 0 0 (vec.len near + vec.len far + most_words) wanted one other near far x
+    written p x
 
-let add_letter : (u32, u32) -> mut pairs -> () / alloc, fail oom, state :=
-  | class x -> (
-    append class     x.classes;
-    append empty_set x.bytes
-  )
-
-let append : a -> mut (vec a) -> () / alloc, fail oom, state :=
-  | it xs -> match vec.push it xs with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
-
-let name_bytes :
-  u32 -> ref code -> ref code -> mut pairs -> () / alloc, fail oom, state, diverge :=
-  | byte one other x when byte < 256 -> (
-    let class  := (class_of (u8 byte) one, class_of (u8 byte) other);
-    let letter := letter_like 1 class x;
-    append letter x.letters;
-    add_byte letter byte x.bytes;
+let name_bytes : u32 -> ref (vec u32) -> ref (vec u32) -> mut pairs -> () / grows :=
+  | 256 _ _ _ -> ()
+  | byte one other x ->
+    let letter := number_of 0 (word_in byte one, word_in byte other) x.classes
+    push letter x.letters
+    add_byte letter byte x.bytes
     name_bytes (byte + 1) one other x
-  )
-  | _ _ _ _ -> ()
 
-let letter_like :
-  u32 -> (u32, u32) -> mut pairs -> u32 / alloc, fail oom, state, diverge :=
-  | n (near, far) x when n < vec.len x.classes -> (
-    match x.classes[n] with
-      | (here, there) when (here = near) ∧ (there = far) -> n
-      | _ -> letter_like (n + 1) (near, far) x
+let add_byte : u32 -> u32 -> mut (vec set) -> () / grows :=
+  | letter byte bytes when letter < vec.len bytes -> (
+    bytes[letter] := with_bytes byte byte bytes[letter];
   )
-  | n class x -> (
-    add_letter class x;
+  | letter byte bytes -> (
+    push empty_set bytes;
+    add_byte letter byte bytes
+  )
+
+// The place of a pair among some, which is none below n. A new one comes behind them.
+let number_of : u32 -> (u32, u32) -> mut (vec (u32, u32)) -> u32 / grows :=
+  | n (near, far) all when n < vec.len all -> (
+    match all[n] with
+      | (here, there) when (here = near) ∧ (there = far) -> n
+      | _ -> number_of (n + 1) (near, far) all
+  )
+  | n both all -> (
+    push both all;
     n
   )
 
-let add_byte : u32 -> u32 -> mut (vec set) -> () / state :=
-  | letter byte bytes when letter < vec.len bytes -> (
-    bytes[letter] := with_bytes byte byte bytes[letter];
-    ()
-  )
-  | _ _ _ -> ()
-
 // The states in which a match can start behind each thing that an edge asks for.
 let begin :
-  u32 -> mut machine -> mut machine -> mut pairs ->
-    () / alloc, fail oom, state, diverge :=
-  | kind one other x when kind < 4 -> (
-    let start := start_behind (class_at (letter_for kind x) x) one other x;
-    append start x.starts;
-    begin (kind + 1) one other x
-  )
-  | _ _ _ _ -> ()
+  u32 -> mut maker -> mut maker -> mut (vec u32) -> mut (vec u32) -> mut pairs ->
+    () / grows :=
+  | 4 _ _ _ _ _ -> ()
+  | kind one other near far x ->
+    let (class, twin) := pair_at (letter_for kind x) x.classes
+    let here  := started for_ends class one   near
+    let there := started for_ends twin  other far
+    let start := number_of 0 (here, there) x.states
+    push start x.starts
+    begin (kind + 1) one other near far x
 
-let start_behind :
-  (u32, u32) -> mut machine -> mut machine -> mut pairs ->
-    u32 / alloc, fail oom, state, diverge :=
-  | (class, twin) one other x -> (
-    let near := states.begin_forward false (kind_of class one.code)   one;
-    let far  := states.begin_forward false (kind_of twin  other.code) other;
-    number_of (near, far) x
-  )
-
-let class_at : u32 -> ref pairs -> (u32, u32) :=
-  | letter x when letter < vec.len x.classes -> x.classes[letter]
+let pair_at : u32 -> ref (vec (u32, u32)) -> (u32, u32) :=
+  | n all when n < vec.len all -> all[n]
   | _ _ -> (0, 0)
 
-// A letter that is what an edge asks for: no byte, a line feed, a letter of a word, any
-// other byte or one within a character.
+// A letter that is what an edge asks for: no byte, a line feed, a letter of a word or any
+// other byte.
 let letter_for : u32 -> ref pairs -> u32 :=
   | 0 _ -> 0
-  | 1 x -> word_in 10  x.letters
-  | 2 x -> word_in 97  x.letters
-  | 3 x -> word_in 0   x.letters
-  | _ x -> word_in 128 x.letters
+  | 1 x -> word_in 10 x.letters
+  | 2 x -> word_in 97 x.letters
+  | _ x -> word_in 0  x.letters
 
-let number_of : (u32, u32) -> mut pairs -> u32 / alloc, fail oom, state, diverge :=
-  | (near, far) x -> (
-    let mark := (u64 near << 32) | u64 far;
-    match hash_map.get itself alike mark x.known with
-      | some n -> u32 n
-      | none   -> (
-        let n := vec.len x.states;
-        append (near, far) x.states;
-        let _ := hash_map.insert itself alike mark n x.known;
-        n
-      )
-  )
+// Let all states from n on read all letters. New states come behind the others, so the
+// work ends when there are none left, or too many, or the tables have more than some
+// words.
+let explore :
+  u32 -> u32 -> u32 -> rule -> mut maker -> mut maker -> mut (vec u32) ->
+    mut (vec u32) -> mut pairs -> () / reads :=
+  | n _ _ _ _ _ _ _ x when n = vec.len x.states -> ()
+  | _ _ words _ _ _ near far x when is_crowded x ∨ words < vec.len near + vec.len far ->
+    fail (problem (at := 0, what := too_large))
+  | n letter words wanted one other near far x when letter < vec.len x.classes ->
+    let (here, there) := pair_at n x.states
+    let (class, twin) := pair_at letter x.classes
+    let first := entry here class one near
+    push (cell_for wanted first (entry there twin other far) x.states) x.cells
+    explore n (letter + 1) words wanted one other near far x
+  | n _ words wanted one other near far x ->
+    explore (n + 1) 0 words wanted one other near far x
 
-let itself : ref u64 -> u64 :=
-  | mark -> u64 mark
+let is_crowded : ref pairs -> bool :=
+  | x ->
+    most_states < vec.len x.states ∨ most_cells < vec.len x.states * vec.len x.classes
 
-let alike : ref u64 -> ref u64 -> bool :=
-  | x y -> decide_bool (x = y)
+// The state behind another one and a class, or 0, and ends if a match can end in front of
+// it. The order of the ways says nothing here, so they get that of their steps.
+let entry : u32 -> u32 -> mut maker -> mut (vec u32) -> u32 / grows :=
+  | 0 _ _ _ -> 0
+  | here class m table ->
+    let _    := advance here class m table
+    let mark := least m.end 1 * ends
+    vec.truncate 1 m.next
+    in_order 0 (m.time >> 1) m.marks m.next
+    match vec.len m.next with
+      | 1 -> mark
+      | _ -> mark + in_table m table
 
-// Let all states read all letters. New states come behind the others, so the work ends when
-// there are none left, or too many. The answer is whether all of them are known.
-let explored :
-  u32 -> rule -> mut machine -> mut machine -> mut pairs ->
-    bool / alloc, fail oom, state, diverge :=
-  | n _ _ _ x when n = vec.len x.states           -> true
-  | _ _ _ _ x when most_states < vec.len x.states -> false
-  | _ _ _ _ x when most_cells < vec.len x.states * vec.len x.classes -> false
-  | n wanted one other x -> (
-    read_from 0 (state_at n x) wanted one other x;
-    explored (n + 1) wanted one other x
-  )
+let in_order : u32 -> u32 -> ref (vec u32) -> mut (vec u32) -> () / grows :=
+  | n _ marks _ when vec.len marks ≤ 3 * n -> ()
+  | n time marks ways when word_in (3 * n + 1) marks = time ->
+    push n ways
+    in_order (n + 1) time marks ways
+  | n time marks ways -> in_order (n + 1) time marks ways
 
-let state_at : u32 -> ref pairs -> (u32, u32) :=
-  | n x when n < vec.len x.states -> x.states[n]
-  | _ _ -> (0, 0)
+let cell_for : rule -> u32 -> u32 -> mut (vec (u32, u32)) -> u32 / grows :=
+  | wanted near far states ->
+    let (mark, next) := match wanted with
+      | both_match -> (near & far & ends, least (near & ~ends) (far & ~ends))
+      | only_first -> (near & ~far & ends, near & ~ends)
+    match next with
+      | 0 -> mark
+      | _ -> mark + number_of 0 (near & ~ends, far & ~ends) states + 1
 
-let read_from :
-  u32 -> (u32, u32) -> rule -> mut machine -> mut machine -> mut pairs ->
-    () / alloc, fail oom, state, diverge :=
-  | letter at wanted one other x when letter < vec.len x.classes -> (
-    let entries := read_letter at x.classes[letter] one other;
-    append (cell_for wanted entries x) x.cells;
-    read_from (letter + 1) at wanted one other x
-  )
-  | _ _ _ _ _ _ -> ()
-
-let read_letter :
-  (u32, u32) -> (u32, u32) -> mut machine -> mut machine ->
-    (u32, u32) / alloc, fail oom, state, diverge :=
-  | (here, there) (class, twin) one other -> (
-    states.step_forward here  class one,
-    states.step_forward there twin  other
-  )
-
-let cell_for :
-  rule -> (u32, u32) -> mut pairs -> u32 / alloc, fail oom, state, diverge :=
-  | wanted (near, far) x -> (
-    let mark := match is_end wanted (has_end near) (has_end far) with
-      | true  -> ends
-      | false -> 0;
-    match goes_on wanted (next_of near) (next_of far) with
-      | true  -> mark + number_of (next_of near, next_of far) x + 1
-      | false -> mark
-  )
-
-// What an entry of a machine says: the state behind the letter, or 0, and whether a match
-// ends in front of it.
-let next_of : u32 -> u32 :=
-  | entry when entry < matched  -> entry
-  | entry when entry < finished -> entry - matched
-  | _                           -> 0
-
-let has_end : u32 -> bool :=
-  | entry when matched ≤ entry ∧ entry < finished -> true
-  | _                                             -> false
-
-let goes_on : rule -> u32 -> u32 -> bool :=
-  | _ 0 _          -> false
-  | both_match _ 0 -> false
-  | _ _ _          -> true
-
-let is_end : rule -> bool -> bool -> bool :=
-  | both_match near far -> near ∧ far
-  | only_first near far -> near ∧ ¬far
-
-// The new steps, their sets with the number of each, and which states a match can still
-// come from. Step 0 is the end, and state n starts at step n + 1. seen has for each state
-// one more than the last one that has a way to it.
+// The new steps and their sets. Step 0 is the end, and state n starts at step n + 1. seen
+// has a word for each such step: 0 if no match can come from there, and else 1, or two
+// more than the last state that has a way to it.
 let draft := (
   steps : vec step,
   sets  : vec set,
-  known : hash_map u64 u32,
-  alive : vec bool,
   seen  : vec u32
 )
 
-let written : provider -> mut pairs -> option code / alloc, fail oom, state, diverge :=
-  | p x -> (
+let written : provider -> ref pairs -> code / reads :=
+  | p x ->
     let c := mut (
       draft (
         steps := vec.empty_in p (),
         sets  := vec.empty_in p (),
-        known := hash_map.empty_in p,
-        alive := vec.empty_in p (),
         seen  := vec.empty_in p ()
       )
-    );
-    vec.grow (vec.len x.states) (| (_ : u32) -> false) c.alive;
-    vec.grow (vec.len x.states) (| (_ : u32) -> 0)     c.seen;
-    wake x c.alive;
-    vec.grow (vec.len x.states + 1) (| (_ : u32) -> done) c.steps;
-    states_from 0 x c;
-    let entry := starts_from 0 none x c;
-    match most_steps < vec.len c.steps with
-      | true  -> none
-      | false -> some (code.ready p entry c.steps c.sets)
-  )
-
-// Go over the states from the last to the first one, again and again until nothing changes.
-let wake : ref pairs -> mut (vec bool) -> () / state, diverge :=
-  | x alive -> match woken (vec.len alive) false x alive with
-    | true  -> wake x alive
-    | false -> ()
-
-let woken : u32 -> bool -> ref pairs -> mut (vec bool) -> bool / state, diverge :=
-  | 0 news _ _ -> news
-  | n news x alive when is_alive n alive -> woken (n - 1) news x alive
-  | n news x alive -> match lives (n - 1) 0 x alive with
-    | false -> woken (n - 1) news x alive
-    | true  -> (
-      let_live (n - 1) alive;
-      woken (n - 1) true x alive
     )
+    fill (vec.len x.states + 1) 0    c.seen
+    fill (vec.len x.states + 1) done c.steps
+    wake (vec.len x.cells) false x c.seen
+    states_from 0 x c
+    let start := starts_from 0 none x c
+    match most_steps < vec.len c.steps with
+      | true  -> fail (problem (at := 0, what := too_large))
+      | false -> code.ready p start c.steps c.sets
 
-let let_live : u32 -> mut (vec bool) -> () / state :=
-  | n alive when n < vec.len alive -> (
-    alive[n] := true;
-    ()
-  )
-  | _ _ -> ()
+// Go over the cells from the last to the first one, again and again until nothing
+// changes.
+let wake : u32 -> bool -> ref pairs -> mut (vec u32) -> () / state, diverge :=
+  | 0 false _ _    -> ()
+  | 0 _     x seen -> wake (vec.len x.cells) false x seen
+  | n news x seen  ->
+    let own := match vec.len x.classes with
+      | size when 0 < size -> div (n - 1) size + 1
+      | _                  -> 0
+    let cell := word_in (n - 1) x.cells
+    match word_in own seen with
+      | 0 when ends ≤ cell ∨ 0 < word_in cell seen -> (
+        put own 1 seen;
+        wake (n - 1) true x seen
+      )
+      | _                                          -> wake (n - 1) news x seen
 
-let lives : u32 -> u32 -> ref pairs -> ref (vec bool) -> bool / diverge :=
-  | n letter x alive when letter < vec.len x.classes -> (
-    match cell_of n letter x with
-      | cell when ends ≤ cell -> true
-      | cell -> match is_alive cell alive with
-        | true  -> true
-        | false -> lives n (letter + 1) x alive
+// The ways of each state from n on: first those that go on and then the end of a match,
+// so the longest match is the best one. The first step of them has the place that others
+// know.
+let states_from : u32 -> ref pairs -> mut draft -> () / grows :=
+  | n x _ when n = vec.len x.states       -> ()
+  | n x c when word_in (n + 1) c.seen = 0 -> states_from (n + 1) x c
+  | n x c ->
+    let end := match ends_of n x with
+      | 0     -> none
+      | kinds -> some (add (edge_to 0 31 kinds) c)
+    ways_from 0 end n x c
+    match vec.pop c.steps with
+      | some first -> put (n + 1) first c.steps
+      | none       -> ()
+    states_from (n + 1) x c
+
+// The step to another one where the kinds on both sides are some of these.
+let edge_to : u32 -> u32 -> u32 -> step :=
+  | next before after -> pass (between (before, after), next)
+
+let add : step -> mut draft -> u32 / grows :=
+  | it c -> (
+    push it c.steps;
+    vec.len c.steps - 1
   )
-  | _ _ _ _ -> false
+
+// A bit for each thing in front of which a match can end in a state. No match ends within
+// a character, and only one that starts there and has no byte could.
+let ends_of : u32 -> ref pairs -> u32 / diverge :=
+  | n x -> match starting n 0 x with
+    | 0 -> with_inside (ends_from 0 n x)
+    | _ -> ends_from 0 n x
+
+let ends_from : u32 -> u32 -> ref pairs -> u32 / diverge :=
+  | 4 _ _    -> 0
+  | kind n x -> (cell_of n (letter_for kind x) x >> 31) + 2 * ends_from (kind + 1) n x
 
 let cell_of : u32 -> u32 -> ref pairs -> u32 :=
   | n letter x -> word_in (n * vec.len x.classes + letter) x.cells
 
-let is_alive : u32 -> ref (vec bool) -> bool :=
-  | next alive when 0 < next ∧ next - 1 < vec.len alive -> alive[next - 1]
-  | _ _ -> false
-
-let states_from :
-  u32 -> ref pairs -> mut draft -> () / alloc, fail oom, state, diverge :=
-  | n x c when n < vec.len c.alive -> (
-    match c.alive[n] with
-      | true  -> write_state n x c
-      | false -> ();
-    states_from (n + 1) x c
-  )
-  | _ _ _ -> ()
-
-// The ways of a state: first those that go on and then the end of a match, so the longest
-// match is the best one. The first step of them has the place that others know.
-let write_state :
-  u32 -> ref pairs -> mut draft -> () / alloc, fail oom, state, diverge :=
-  | n x c -> (
-    let end := match ends_of n x with
-      | 0     -> none
-      | kinds -> some (add_edge (between (31, kinds)) 0 c);
-    ways_from 0 end n x c;
-    match vec.pop c.steps with
-      | some first -> put_step (n + 1) first c.steps
-      | none       -> ()
-  )
-
-let add_edge : edge -> u32 -> mut draft -> u32 / alloc, fail oom, state :=
-  | it next c -> add (pass (it, next)) c
-
-let add : step -> mut draft -> u32 / alloc, fail oom, state :=
-  | it c -> (
-    let n := vec.len c.steps;
-    append it c.steps;
-    n
-  )
-
-let put_step : u32 -> step -> mut (vec step) -> () / state :=
-  | n it steps when n < vec.len steps -> (
-    steps[n] := it;
-    ()
-  )
-  | _ _ _ -> ()
-
-// A bit for each thing in front of which a match can end in a state. No match ends within a
-// character, and only one that starts there and has no byte could.
-let ends_of : u32 -> ref pairs -> u32 / diverge :=
-  | n x -> (
-    let kinds := ends_from 0 0 n x;
-    match is_start n 0 x with
-      | true  -> kinds
-      | false -> with_inside kinds
-  )
-
-let ends_from : u32 -> u32 -> u32 -> ref pairs -> u32 / diverge :=
-  | 4 kinds _ _    -> kinds
-  | kind kinds n x -> (
-    let bit := cell_of n (letter_for kind x) x >> 31;
-    ends_from (kind + 1) (kinds | (bit << (kind & 31))) n x
-  )
-
-let is_start : u32 -> u32 -> ref pairs -> bool / diverge :=
-  | n kind x when kind < vec.len x.starts -> (
-    match x.starts[kind] with
-      | start when start = n -> true
-      | _                    -> is_start n (kind + 1) x
-  )
-  | _ _ _ -> false
+// The same for the things behind which a match starts in a state.
+let starting : u32 -> u32 -> ref pairs -> u32 / diverge :=
+  | _ 4 _    -> 0
+  | n kind x -> 1 - least 1 (word_in kind x.starts ^ n) + 2 * starting n (kind + 1) x
 
 // What is within a character counts as any other byte.
 let with_inside : u32 -> u32 :=
-  | kinds -> (kinds | ((kinds & 8) << 1))
+  | kinds -> (kinds | (kinds & 8) << 1)
 
-let ways_from :
-  u32 -> option u32 -> u32 -> ref pairs -> mut draft ->
-    () / alloc, fail oom, state, diverge :=
+let ways_from : u32 -> option u32 -> u32 -> ref pairs -> mut draft -> () / grows :=
   | letter others n x c when letter < vec.len x.classes -> (
-    let next := cell_of n letter x & (ends - 1);
-    match (is_alive next c.alive, is_new n next c.seen) with
-      | (true, true) -> (
-        let bytes := set_of (bytes_to letter empty_set next n x) c;
-        let way   := before (add (take (bytes, next)) c) others c;
+    let next := cell_of n letter x & ~ends;
+    match word_in next c.seen with
+      | last when (last = 0) ∨ (last = n + 2) -> ways_from (letter + 1) others n x c
+      | _ ->
+        put next (n + 2) c.seen
+        let bytes := set_number 0 (bytes_to letter empty_set next n x) c.sets
+        let way   := before (take (bytes, next)) others c
         ways_from (letter + 1) (some way) n x c
-      )
-      | _            -> ways_from (letter + 1) others n x c
   )
-  | _ _ _ _ _ -> ()
+  // A state that could only end within a character gets a way that nothing takes.
+  | _ none _ _ c -> push (edge_to 0 0 0) c.steps
+  | _ _ _ _ _    -> ()
 
-let before : u32 -> option u32 -> mut draft -> u32 / alloc, fail oom, state :=
-  | way none _          -> way
-  | way (some others) c -> add (fork (way, others)) c
-
-// Whether this is the first letter of state n that leads to another state.
-let is_new : u32 -> u32 -> mut (vec u32) -> bool / state :=
-  | n next seen when 0 < next ∧ next - 1 < vec.len seen -> (
-    let last := seen[next - 1];
-    seen[next - 1] := n + 1;
-    differs last (n + 1)
+let before : step -> option u32 -> mut draft -> u32 / grows :=
+  | way none c -> add way c
+  | way (some others) c -> (
+    let first := add way c;
+    add (fork (first, others)) c
   )
-  | _ _ _ -> false
-
-let differs : u32 -> u32 -> bool :=
-  | x y when x = y -> false
-  | _ _            -> true
 
 let bytes_to : u32 -> set -> u32 -> u32 -> ref pairs -> set / diverge :=
   | letter s next n x when letter < vec.len x.bytes -> (
-    match cell_of n letter x & (ends - 1) with
-      | other when other = next ->
-        bytes_to (letter + 1) (joined s x.bytes[letter]) next n x
-      | _                       -> bytes_to (letter + 1) s next n x
+    let more := code.apart s x.bytes[letter];
+    match cell_of n letter x & ~ends with
+      | other when other = next -> bytes_to (letter + 1) more next n x
+      | _                       -> bytes_to (letter + 1) s    next n x
   )
   | _ s _ _ _ -> s
 
-let joined : set -> set -> set :=
-  | x y ->
-    set (
-      first  := x.first  | y.first,
-      second := x.second | y.second,
-      third  := x.third  | y.third,
-      fourth := x.fourth | y.fourth
-    )
-
-// The number of a set. Equal sets have one.
-let set_of : set -> mut draft -> u32 / alloc, fail oom, state, diverge :=
-  | s c -> (
-    let low  := hash.join s.second (hash.join s.first hash.start);
-    let mark := hash.join s.fourth (hash.join s.third low);
-    match known_as mark s c with
-      | some n -> n
-      | none   -> (
-        let n := vec.len c.sets;
-        append s c.sets;
-        let _ := hash_map.insert itself alike mark n c.known;
-        n
-      )
-  )
-
-let known_as : u64 -> set -> mut draft -> option u32 / state, diverge :=
-  | mark s c -> match hash_map.get itself alike mark c.known with
-    | none   -> none
-    | some n -> has_set (u32 n) s c.sets
-
-let has_set : u32 -> set -> ref (vec set) -> option u32 :=
-  | n s sets when n < vec.len sets -> (
-    match same s sets[n] with
-      | true  -> some n
-      | false -> none
-  )
-  | _ _ _ -> none
-
 // The first step of all, which goes to the state for what stands before a match. An
 // expression that no text can match has a way that nothing takes.
-let starts_from :
-  u32 -> option u32 -> ref pairs -> mut draft ->
-    u32 / alloc, fail oom, state, diverge :=
-  | kind others x c when kind < vec.len x.starts -> (
-    let n := x.starts[kind];
-    match (is_alive (n + 1) c.alive, is_start_before kind 0 n x) with
-      | (true, false) -> (
-        let kinds := with_inside (starting n 0 0 x);
-        let edge  := add_edge (between (kinds, 31)) (n + 1) c;
-        let way   := before edge others c;
+let starts_from : u32 -> option u32 -> ref pairs -> mut draft -> u32 / grows :=
+  | 4 (some first) _ _ -> first
+  | 4 none _ c         -> add (edge_to 0 0 0) c
+  | kind others x c ->
+    let n := word_in kind x.starts
+    match starting n 0 x with
+      | kinds when 0 < word_in (n + 1) c.seen ∧ kinds >> (kind & 3) < 2 ->
+        let way := before (edge_to (n + 1) (with_inside kinds) 31) others c
         starts_from (kind + 1) (some way) x c
-      )
-      | _             -> starts_from (kind + 1) others x c
-  )
-  | _ (some first) _ _ -> first
-  | _ none _ c         -> add_edge (between (0, 0)) 0 c
-
-let is_start_before : u32 -> u32 -> u32 -> ref pairs -> bool / diverge :=
-  | kind at n x when at < kind -> (
-    match word_in at x.starts with
-      | start when start = n -> true
-      | _                    -> is_start_before kind (at + 1) n x
-  )
-  | _ _ _ _ -> false
-
-let starting : u32 -> u32 -> u32 -> ref pairs -> u32 / diverge :=
-  | n kind kinds x when kind < vec.len x.starts -> (
-    let bit := match x.starts[kind] with
-      | start when start = n -> u32 1
-      | _                    -> 0;
-    starting n (kind + 1) (kinds | (bit << (kind & 31))) x
-  )
-  | _ _ kinds _ -> kinds
+      | _ -> starts_from (kind + 1) others x c

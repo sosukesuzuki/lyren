@@ -1,11 +1,11 @@
 # Searches with an expression
 
 [regex.lyr](regex.lyr) · [backtrack.lyr](backtrack.lyr) · [together.lyr](together.lyr) ·
-[Standard library](../README.md)
+[Design](design.md) · [Standard library](../README.md)
 
 `env.std.regex` finds in a text what an expression describes, takes the parts of it out and
-puts something else in their place. `find` and `matches` of a [text](../next/text.md) are faster
-where they can say it.
+puts something else in their place. `find` and `matches` of a [text](../next/text.md) make a
+smaller program where they can say it.
 
 ```text
 $ cat dates.lyr
@@ -56,7 +56,7 @@ A `hit` has the offset `from` at which a match starts and the offset `to` behind
 | `first text x` | `some` hit for the first match, or `none` |
 | `next at text x` | The same for the first one that starts at an offset or behind it. What stands in front of the offset still counts for `^` and `\b` |
 | `after hit text x` | The next one behind a hit |
-| `here at text x` | The match that starts at this offset, or `none` if another one comes first |
+| `here at text x` | The match that starts at this offset, or `none` if another one comes first or the offset is within a character |
 | `occurs text x` | Whether there is a match |
 | `whole text x` | Whether the whole text can be a match |
 | `fold step start text x` | `start` with each hit taken in by `step`, from the first one on |
@@ -123,7 +123,8 @@ takes all the forms above and these:
 | `(?<=x)`, `(?<!x)` | The place behind an `x`, any other place. `x` can have any length |
 | `\1`, `\k<name>` | What this group has found, once more. The group has to end in front of it. If it took no part, nothing matches |
 
-The time has no bound that a program could rely on: `(a|a)*b` takes twice as long for
+A search [remembers](design.md#the-engine-that-goes-back) the ways that have failed, but
+the time has no bound that a program could rely on: `(a|a)*\1b` takes twice as long for
 each `a` more. So a program says how many steps a search may take. If they do not do,
 the search fails with `out_of_steps`, which never means that there is no match. No
 function of `env.std.regex` goes over to this engine by itself. Who wants it writes its
@@ -168,8 +169,9 @@ x`, and `fold`, `split` and `replace`, whose searches share the steps. `groups x
 groups of the last match, and nothing is searched again for them. On the forms that both
 engines take they find the same matches and groups.
 
-A step is one of the expression, or a byte that a reference compares. A search keeps what it
-has to come back to, which is sixteen bytes for a step at most and as a rule far less. These
+A step is one of the expression, or some that take one byte together, or a byte that a
+reference compares. A search keeps what it has to come back to and what it remembers, which
+grows with its steps at most and as a rule is far less. These
 rules say what else could differ from one library to the next:
 
 - A look finds its body once. The search does not come back into it for another match.
@@ -233,29 +235,16 @@ expressions would take.
 
 ## How it searches
 
-[tree.lyr](tree.lyr) and [syntax.lyr](syntax.lyr) make a tree of the
-expression, [flow.lyr](flow.lyr) steps over bytes and [code.lyr](code.lyr) a
-class for each byte, so that bytes which no step tells apart are one.
-[states.lyr](states.lyr) has two machines. One goes forward from where the search
-starts and finds the end of the match. The other one goes backward from there and finds its
-start. So a search reads each byte at most twice, whatever the expression is: `(a|a)*b`
-takes no longer than `a*b`. A loop over all matches can still read the same bytes again
-and again: `.*a|b` looks for an `a` behind each `b`, and 100,000 times `b` take 8 seconds.
+One machine goes forward over the text. What it can still do at a place is a state. It
+makes a state when a text first leads there and keeps the way to it in a table. After that a
+byte costs two loads, whatever the expression is: `(a|a)*b` takes no longer than `a*b`. When
+the table has 520,000 words it starts anew, so an expression that has more states than that
+takes longer and no larger table. In a long text a sieve skips the bytes at which no match
+can start.
 
-What a machine can still do at a place is a state. It makes a state when a text first leads
-there and keeps the way to it in a table. After that a byte costs two loads. When the table
-has 65,536 entries it starts anew, so an expression that has more states than that takes
-longer and no more memory.
-
-[pairs.lyr](pairs.lyr) lets two machines go through the same text for
-`env.std.regex.together`. A pair of their states is a state of the new expression, and its
-ways become the steps of new [code](code.lyr).
-
-[groups.lyr](groups.lyr) goes through the match once more. At a choice the next byte
-often fits one of the two ways alone, as in `(\w+) (\w+)`. Where it fits both, or more
-choices follow, the backward machine comes from the end of the
-match and leaves a word for each byte that says which steps lead to the end. With that the
-walk takes the first way of all and never turns back.
+`fold`, `split` and `replace` take a time that grows as the text does, too. A loop of `after`
+can read the same bytes again and again: `.*a|b` looks for an `a` behind each `b`.
+[design.md](design.md) has all of this.
 
 ## How it is tested
 
@@ -267,6 +256,7 @@ what is hard to say in a row:
 | --- | --- |
 | [spec](spec.lyr) | Each function of the module |
 | [forms_spec](forms_spec.lyr), [ways_spec](ways_spec.lyr) | 226 expressions with all matches of a text and all groups: what a form stands for, and which way wins |
+| [uses_spec](uses_spec.lyr) | 42 rows of the same kind, with expressions from programs in Go and JavaScript |
 | [wrong_spec](wrong_spec.lyr) | What is wrong with a text that is no expression, and where |
 | [draws](../../../tests/next/regex/draws.lyr), [draws_back](../../../tests/next/regex/draws_back.lyr) | 1,200 drawn expressions with three texts each. Both engines find what Go finds, with groups, parts and replacements |
 | [looks](../../../tests/next/regex/looks.lyr) | Looks and references, with the answers of Perl |
@@ -274,11 +264,30 @@ what is hard to say in a row:
 | [laws](../../../tests/next/regex/laws.lyr) | What [chapter 46](../../.x/spec/46-library-laws.md#searches-with-an-expression) says |
 | [strays](../../../tests/next/regex/strays.lyr) | Offsets, hits and names that fit nothing |
 | [tables](../../../tests/next/regex/tables.lyr), [storage](../../../tests/next/regex/storage.lyr) | Texts that fill a table, and a provider that refuses |
+| [tight](../../../tests/next/regex/tight.lyr), [tight_back](../../../tests/next/regex/tight_back.lyr), [tight_both](../../../tests/next/regex/tight_both.lyr) | Long texts and many searches with little storage |
+| [few_steps](../../../tests/next/regex/few_steps.lyr) | How many steps a search takes, and that it stops when these are used up |
+| [engines](../../../tests/next/regex/engines.lyr) | Both engines in one unit |
+| [long](../../../tests/next/regex/long.lyr) | A text that is long enough for each sieve, with the answers of Go |
+| [steady](../../../tests/next/regex/steady.lyr), [steady_back](../../../tests/next/regex/steady_back.lyr) | Expressions on which a search for each match, or one without a memory, would not end |
+
+[replay](../../../tests/next/regex/replay.lyr) and
+[replay_back](../../../tests/next/regex/replay_back.lyr) answer the cases on their input, for
+a fuzzer that compares them with another engine.
 
 ## What it costs
 
-In 7 million bytes of a log the program
-[`finds`](../../../.x/bench/std/README.md) takes 100,000 dates apart, finds words and
-addresses, looks for what is not there and writes every date in another order. It takes
-200 ms, one in MoonBit 198 and one in Go 1,604. The
-[report](../../../.x/bench/performance.md#searches-with-an-expression--2026-12-27) has more.
+The [benchmark](../../../.x/bench/regex/README.md) has 55 everyday uses and seven that are
+made to be slow. On the first ones the library is 6.3 times as fast as the one before it,
+where `regex` of Rust has 4.8, Node 3.3 and Go 0.4. Rust is ahead on short lines and on
+searches for fixed words.
+
+A search needs some 3,300 slots of an arena, and the table has 2 MB at most. `fold`, `split`
+and `replace` need up to some 30,000 more for the matches that they find at once, and a
+trace up to some sixty times the root of its bytes. An expression such as `.*a|b`, which
+would read the text again for each match, keeps three slots for each one instead. `backtrack` takes two for each
+place that it may come back to, so `\w+` on a long word takes two for a letter.
+
+A program with `occurs` has about 23,000 of the 65,520 nodes of a
+[unit](../core.md#what-the-language-lacks), and one with `fold`, `split` or `replace` 26,000
+to 28,000. [Both engines](../../../tests/next/regex/engines.lyr) fit into one. With most
+functions of both and `hash_map` beside them, the generator runs out of fuel.

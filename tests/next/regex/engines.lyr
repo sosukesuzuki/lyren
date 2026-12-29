@@ -1,0 +1,17 @@
+// Both engines in one unit.
+let env.core.(mem.(arena, mut), num.(u32))
+let env.std.(io.(println), regex, regex.(hit), regex.backtrack)
+
+let r := arena 1000000
+
+let main :=
+  | () ->
+    let text  := "it was the the best"
+    let word  := mut (regex.parse_in     r raw "\w+")
+    let twice := mut (backtrack.parse_in r raw "\b(\w+) \1\b")
+    let words := regex.fold counted 0 text word
+    let pairs := backtrack.fold 1000 counted 0 text twice
+    println "${words} words, ${pairs} twice"
+
+let counted : u32 -> hit -> u32 :=
+  | n _ -> n + 1

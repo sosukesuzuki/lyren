@@ -213,7 +213,7 @@ let told : str -> string / alloc, fail oom, state, diverge :=
 | `(x)`, `(?:x)` | グループ，数えないグループ |
 | `^`, `$`, `\b` | テキストの先頭と末尾，単語の境目 |
 
-すべての書き方は[リファレンス](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md#what-an-expression-can-say)にあります．どんな式でも，検索が各バイトを読むのは 2 回までです．
+すべての書き方は[リファレンス](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md#what-an-expression-can-say)にあります．どんな式でも，検索にかかる時間はテキストの長さに比例します．
 
 ## 正規表現の関数 {#functions}
 

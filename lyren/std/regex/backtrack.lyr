@@ -5,32 +5,29 @@
 // which no search in linear time can. The price is that some expressions have more ways
 // than anybody can wait for, so a search has a number of steps.
 let env.core.(
+  arith.(div),
   array.(slice, vec),
-  bool.(bool, decide_bool, false, true),
+  bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, provider, ref),
-  num.(u8, u32),
+  num.(u32),
   option.(none, option, some),
   result.(err, ok),
   text.(bytes, str),
 )
 let env.std.(
-  regex.code,
-  regex.code.(
-    accepts, class_of, code, done, fork, holds, kind_at, kind_before, note, pass, probe,
-    push, step_at, take
-  ),
-  regex.flow, regex.hits, regex.syntax,
-)
-
-let env.std.(
-  regex.tree.(
-    ahead, behind, every_form, group_of, looks, name, no_way, recalls, repeat, some_way,
-    tree, trial
+  regex.code.(code, fill, nowhere, overwrite, put, starts_text, word_in),
+  regex.flow, regex.hits,
+  regex.hits.(if_any, no_hit),
+  regex.program, regex.syntax,
+  regex.traits.(hasten, traits),
+  regex.tree.(every_form, greatest, group_of, grows, least, name),
+  regex.trials.(
+    cramped, entry_at, floor_at, last_at, marks_at, memory_at, origin_at, owed_at,
+    quick_at, reached_at, run, slots_at, span_at, spent, start, step_at, undo
   ),
   text.builder.(builder),
-  vec,
 )
 
 let {pub} env.std.regex.hits.(group, hit, part)
@@ -40,134 +37,81 @@ let {pub} env.std.regex.tree.(message, problem)
 // A search has used up its steps. That says nothing about a match.
 let {pub} out_of_steps := new ()
 
-// An expression that is ready. Only parse_in makes one. kept has where each group of a
-// way starts and ends, and then for each step the offset behind the one where the way has
-// been there. opens says for each class of bytes whether a match can start with it.
+// An expression that is ready. Only parse_in makes one. row is that of trials.lyr, with a
+// pile from floor to top. quick is 1 if the program has moves, forks says for how many
+// the row can have a memory, and marks for how many it has a mark.
 let {pub} expression := (
-  code     : code,
+  program  : vec u32,
   names    : vec name,
-  groups   : u32,
+  row      : vec u32,
   at_start : bool,
-  turns    : bool,
-  opens    : vec bool,
-  kept     : vec u32,
-  pile     : vec entry,
+  quick    : u32,
+  forks    : u32,
+  marks    : u32,
+  floor    : u32,
+  top      : u32,
   left     : u32
 )
-
-// What a search comes back to: another way, which is a step and an offset, or a place in
-// kept and what was there before.
-let {pub} entry := (
-  | way    (u32, u32)
-  | change (u32, u32)
-)
-
-// Where the way has to end.
-let aim := (
-  | anywhere
-  | only u32
-)
-
-let nowhere : u32 := 0xffffffff
 
 // Read an expression. What it needs lies in the memory of the provider.
 let {pub} parse_in :
   provider -> str -> expression / alloc, fail oom, fail problem, state, diverge :=
-  | p text -> (
-    let t    := syntax.read p every_form text;
-    let c    := flow.compile p t;
-    let kept := mut (vec.empty_in p ());
-    vec.grow (2 * t.groups + 2 + vec.len c.steps) (| (_ : u32) -> nowhere) kept;
-    let at_start := code.starts_text c.entry c;
-    let opens    := openings p c;
-    let turns    := has_turns 0 t;
-    expression (
-      code     := c,
-      names    := t.names,
-      groups   := t.groups,
-      at_start := at_start,
-      turns    := turns,
-      opens    := opens,
-      kept     := kept,
-      pile     := vec.empty_in p (),
-      left     := 0
-    )
-  )
+  | p text ->
+    let t := mut (syntax.read p every_form text)
+    hasten 0 t.nodes
+    let c := flow.compile p t
+    ready p (2 * t.groups + 2) (traits t) t.names c
 
-// Whether a way can come to a step again without a byte. That takes a repetition without
-// an end whose body can be empty.
-let has_turns : u32 -> ref tree -> bool / diverge :=
-  | n t when n < vec.len t.nodes -> (
-    let turns := match t.nodes[n] with
-      | repeat (a, _, 0xffffffff, _) -> flow.can_be_empty a t
-      | _                            -> false;
-    match turns with
-      | true  -> true
-      | false -> has_turns (n + 1) t
-  )
-  | _ _ -> false
-
-let openings : provider -> ref code -> vec bool / alloc, fail oom, state, diverge :=
-  | p c -> (
-    let opens := mut (vec.empty_in p ());
-    let seen  := mut (vec.empty_in p ());
-    let todo  := mut (vec.empty_in p ());
-    vec.grow c.width (| (_ : u32) -> false) opens;
-    vec.grow (vec.len c.steps) (| (_ : u32) -> false) seen;
-    push c.entry todo;
-    open_all c todo seen opens;
-    opens
-  )
-
-// Follow all steps to do up to those that take a byte.
-let open_all :
-  ref code -> mut (vec u32) -> mut (vec bool) -> mut (vec bool) ->
-    () / alloc, fail oom, state, diverge :=
-  | c todo seen opens -> match vec.pop todo with
-    | none   -> ()
-    | some n -> (
-      match first_time n seen with
-        | false -> ()
-        | true  -> match step_at n c with
-          | take (set, _)     -> open_set set 0 c opens
-          | fork (one, other) -> (
-            push one   todo;
-            push other todo
-          )
-          | note (_, next)    -> push next todo
-          | pass (_, next)    -> push next todo
-          | probe (looks _, next) -> push next todo
-          | _                     -> open_every 0 opens;
-      open_all c todo seen opens
-    )
-
-let first_time : u32 -> mut (vec bool) -> bool / state :=
-  | n seen when n < vec.len seen -> (
-    match seen[n] with
-      | true  -> false
-      | false -> (
-        seen[n] := true;
-        true
+// What comes of a fork depends on the groups if there is a reference, so no memory can
+// say it.
+let ready : provider -> u32 -> u32 -> vec name -> code -> expression / grows :=
+  | p slots has names c ->
+    let words := mut (vec.empty_in p ())
+    let forks := program.write (2 + 4 * (has & 1)) c words
+    let x     := mut (
+      expression (
+        program  := words,
+        names    := names,
+        row      := vec.empty_in p (),
+        at_start := starts_text c.entry (vec.view c.steps),
+        quick    := least (program.moves_of c) 1,
+        forks    := forks * (has >> 1 ^ 1),
+        marks    := forks * (has & 1),
+        floor    := 0,
+        top      := 0,
+        left     := 0
       )
-  )
-  | _ _ -> false
+    )
+    fill slots_at 0 x.row
+    put entry_at (program.place_of c.entry c) x.row
+    put (entry_at + 1) (program.place_of (program.behind_edges c.entry c) c) x.row
+    put marks_at (slots_at + slots) x.row
+    fill (floor_for 0 x + 32 - slots_at) 0 x.row
+    lay_out 0 x
+    x
 
-let open_set : u32 -> u32 -> ref code -> mut (vec bool) -> () / state, diverge :=
-  | set class c opens when class < vec.len opens -> (
-    opens[class] := opens[class] ∨ accepts set class c;
-    open_set set (class + 1) c opens
-  )
-  | _ _ _ _ -> ()
+// Where the pile starts behind a memory for some offsets.
+let floor_for : u32 -> ref expression -> u32 :=
+  | span x -> word_in marks_at x.row + x.marks + (x.forks * span + 15 >> 4) + 4
 
-let open_every : u32 -> mut (vec bool) -> () / state, diverge :=
-  | class opens when class < vec.len opens -> (
-    opens[class] := true;
-    open_every (class + 1) opens
-  )
-  | _ _ -> ()
+// Make the row ready for a try with such a memory, for which it has room. What stands on
+// the pile does not matter.
+let lay_out : u32 -> mut expression -> () / state, diverge :=
+  | span x ->
+    let size  := word_in marks_at x.row + x.marks
+    let floor := floor_for span x
+    overwrite slots_at size nowhere x.row
+    overwrite size floor 0 x.row
+    put memory_at size x.row
+    put span_at   span x.row
+    put quick_at (x.quick * (1 - least span 1)) x.row
+    x.top := floor
+    (
+      x.floor := floor;
+    )
 
 // The first match in a text. The search takes so many steps at most. A step is one of the
-// expression, or a byte that is compared with what a group has found.
+// expression, a move, or a byte that is compared with what a group has found.
 let {pub} first :
   u32 -> str -> mut expression ->
     option hit / alloc, fail oom, fail out_of_steps, state, diverge :=
@@ -180,7 +124,7 @@ let {pub} next :
     option hit / alloc, fail oom, fail out_of_steps, state, diverge :=
   | steps at text x -> (
     x.left := steps;
-    from text at x
+    if_any (from text at x)
   )
 
 // The first match behind another one, as env.std.regex.after gives it.
@@ -189,42 +133,119 @@ let {pub} after :
     option hit / alloc, fail oom, fail out_of_steps, state, diverge :=
   | steps found text x -> (
     x.left := steps;
-    hits.after (from text) found text x
+    if_any (hits.after (from text) found text x)
   )
 
 let from :
   str -> u32 -> mut expression ->
-    option hit / alloc, fail oom, fail out_of_steps, state, diverge :=
-  | _ at x when x.at_start ∧ 0 < at -> none
-  | text at x -> (
-    let data := str.bytes text;
-    match opening at data x with
-      | none    -> none
-      | some at -> match way_from anywhere at data x with
-        | some end -> some (hit (from := at, to := end))
-        | none     -> from text (at + 1) x
-  )
+    hit / alloc, fail oom, fail out_of_steps, state, diverge :=
+  | text at x ->
+    let last := match x.at_start with
+      | true  -> 0
+      | false -> str.len text
+    search at last nowhere (str.bytes text) x
 
-// The first offset from another one on at which a character starts that a match can start
-// with, or the end if a match can be empty.
-let opening : u32 -> bytes -> ref expression -> option u32 / diverge :=
-  | at data x when at < slice.len data -> (
-    match data[at] with
-      | byte when byte & 192 = 128 -> opening (at + 1) data x
-      | byte -> match can_open (class_of byte x.code) x with
-        | true  -> some at
-        | false -> opening (at + 1) data x
-  )
-  | at data x when at = slice.len data -> (
-    match can_open (x.code.width - 1) x with
-      | true  -> some at
-      | false -> none
-  )
-  | _ _ _ -> none
+// The first match that starts between two offsets and ends at a goal.
+let search :
+  u32 -> u32 -> u32 -> bytes -> mut expression ->
+    hit / alloc, fail oom, fail out_of_steps, state, diverge :=
+  | at last goal data x ->
+    undo_in x.floor x.top x.row
+    x.top := x.floor
+    put last_at last x.row
+    put span_at 0    x.row
+    put quick_at x.quick x.row
+    start_at at goal x.floor x.row
+    match last < at with
+      | true  -> no_hit
+      | false -> tried x.floor 0 0 goal data x
 
-let can_open : u32 -> ref expression -> bool :=
-  | class x when class < vec.len x.opens -> x.opens[class]
-  | _ _ -> false
+// Take back what the last match has left in the row.
+let undo_in : u32 -> u32 -> mut (vec u32) -> () / state, diverge :=
+  | floor top row ->
+    undo floor top row[0..vec.len row]
+    put slots_at nowhere row
+    put (slots_at + 1) nowhere row
+
+// Let the next run try from an offset on.
+let start_at : u32 -> u32 -> u32 -> mut (vec u32) -> () / state :=
+  | at goal floor row -> start at goal floor row[0..vec.len row]
+
+// Go on with a pile up to a top, after some steps since the origin. The search stops now
+// and then to see whether a memory would help, and each step that it takes counts.
+let tried :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut expression ->
+    hit / grows, fail out_of_steps :=
+  | top far taken goal data x ->
+    let given := least (1024 + (taken >> 2)) x.left
+    let (end, top, left) := run_in top given (vec.view x.program) data x.row
+    let from := word_in (x.floor - 2) x.row
+    x.left := x.left - least x.left (given - left + word_in owed_at x.row)
+    put owed_at 0 x.row
+    match end with
+      | _ when (end = spent) ∧ (x.left = 0) ->
+        lay_out 0 x
+        fail (out_of_steps ())
+      | _ when end = spent   ->
+        let far := greatest far (greatest from (word_in reached_at x.row))
+        remember top from far (taken + given) goal data x
+      | _ when end = cramped -> (
+        match has_room (vec.len x.row + 1) x.row with
+          | true  -> tried top far (taken + given - left) goal data x
+          | false ->
+            lay_out 0 x
+            fail (oom ())
+      )
+      | _ ->
+        x.top := top
+        found_in from end x.row
+
+let run_in :
+  u32 -> u32 -> slice u32 -> bytes -> mut (vec u32) ->
+    (u32, u32, u32) / state, diverge :=
+  | top steps words data row ->
+    let n     := word_in step_at    row
+    let at    := word_in reached_at row
+    let floor := word_in floor_at   row
+    run n at top steps floor words data row[0..vec.len row]
+
+// A search that has taken more steps for each byte than its forks account for goes the
+// same ways over and over. Its try starts again with a memory for twice the offsets that
+// it has seen, unless it has one for these or the provider refuses that. To clear those
+// words takes less than the steps before did.
+let remember :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut expression ->
+    hit / grows, fail out_of_steps :=
+  | top from far taken goal data x ->
+    let seen := far - word_in origin_at x.row
+    let span := least (slice.len data + 1 - from) (2 * (far - from) + 64)
+    let size := floor_for span x + 32
+    let pays := match x.forks with
+      | forks
+        when 0 < forks
+          ∧ word_in span_at x.row ≤ seen
+          ∧ seen < div taken (4 * forks + 32 | 1) -> has_room size x.row
+      | _ -> false
+    match pays with
+      | true  ->
+        lay_out span x
+        start_at from goal x.floor x.row
+        tried x.floor far 0 goal data x
+      | false -> tried top far taken goal data x
+
+// Whether the row has or gets so many words. It uses all that the provider has given.
+let has_room : u32 -> mut (vec u32) -> bool / grows :=
+  | size row when greatest size (vec.capacity row) ≤ vec.len row -> true
+  | size row -> match vec.push 0 row with
+    | ok _  -> has_room size row
+    | err _ -> false
+
+let found_in : u32 -> u32 -> mut (vec u32) -> hit / state :=
+  | _ to _ when to = nowhere -> no_hit
+  | from to row ->
+    put slots_at from row
+    put (slots_at + 1) to row
+    hit (from := from, to := to)
 
 // Whether a match is all of a text, also if a shorter one would come first.
 let {pub} whole :
@@ -232,248 +253,9 @@ let {pub} whole :
     bool / alloc, fail oom, fail out_of_steps, state, diverge :=
   | steps text x -> (
     x.left := steps;
-    match way_from (only (str.len text)) 0 (str.bytes text) x with
-      | some _ -> true
-      | none   -> false
+    let found := search 0 0 (str.len text) (str.bytes text) x;
+    found.to < nowhere
   )
-
-// The end of the first way from an offset.
-let way_from :
-  aim -> u32 -> bytes -> mut expression ->
-    option u32 / alloc, fail oom, fail out_of_steps, state, diverge :=
-  | goal at data x -> (
-    undo 0 x;
-    keep 0 at x;
-    match run goal 0 x.code.entry at data x with
-      | none     -> none
-      | some end -> (
-        keep 1 end x;
-        some end
-      )
-  )
-
-// Try the ways from a step on, the first one first. What lies on the pile up to the floor
-// is none of theirs.
-let run :
-  aim -> u32 -> u32 -> u32 -> bytes -> mut expression ->
-    option u32 / alloc, fail oom, fail out_of_steps, state, diverge :=
-  | goal floor n at data x -> (
-    spend 1 x;
-    match step_at n x.code with
-      | done -> (
-        match ends goal at with
-          | true  -> some at
-          | false -> back goal floor data x
-      )
-      | take (set, next)   -> (
-        match takes set at data x.code with
-          | true  -> run goal floor next (at + 1) data x
-          | false -> back goal floor data x
-      )
-      | fork (one, other)  -> (
-        match is_new n at x with
-          | true  -> (
-            let later := way (other, at);
-            remember later x;
-            run goal floor one at data x
-          )
-          | false -> back goal floor data x
-      )
-      | note (place, next) -> (
-        keep place at x;
-        run goal floor next at data x
-      )
-      | pass (edge, next)  -> (
-        match holds edge (sides at data x.code) with
-          | true  -> run goal floor next at data x
-          | false -> back goal floor data x
-      )
-      | probe (what, next) -> match tries what at data x with
-        | some after -> run goal floor next after data x
-        | none       -> back goal floor data x
-  )
-
-let spend : u32 -> mut expression -> () / fail out_of_steps, state :=
-  | steps x when steps ≤ x.left -> (
-    x.left := x.left - steps;
-    ()
-  )
-  | _ x -> (
-    x.left := 0;
-    fail (out_of_steps ())
-  )
-
-let ends : aim -> u32 -> bool :=
-  | goal at -> match goal with
-    | anywhere -> true
-    | only end -> decide_bool (at = end)
-
-let takes : u32 -> u32 -> bytes -> ref code -> bool :=
-  | set at data c when at < slice.len data -> accepts set (class_of data[at] c) c
-  | _ _ _ _ -> false
-
-let sides : u32 -> bytes -> ref code -> (u32, u32) :=
-  | at data c -> (kind_before at data c, kind_at at data c)
-
-// This way leads nowhere. Take back what it has changed and go the last one that is left.
-let back :
-  aim -> u32 -> bytes -> mut expression ->
-    option u32 / alloc, fail oom, fail out_of_steps, state, diverge :=
-  | goal floor data x when floor < vec.len x.pile -> (
-    match vec.pop x.pile with
-      | none -> none
-      | some (way    (n,     at))  -> run goal floor n at data x
-      | some (change (place, was)) -> (
-        put place was x;
-        back goal floor data x
-      )
-  )
-  | _ _ _ _ -> none
-
-let remember : entry -> mut expression -> () / alloc, fail oom, state :=
-  | it x -> match vec.push it x.pile with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
-
-let put : u32 -> u32 -> mut expression -> () / state :=
-  | place value x when place < vec.len x.kept -> (
-    x.kept[place] := value;
-    ()
-  )
-  | _ _ _ -> ()
-
-// Change a place in kept for as long as this way goes on.
-let keep : u32 -> u32 -> mut expression -> () / alloc, fail oom, state :=
-  | place value x when place < vec.len x.kept -> (
-    let before := change (place, x.kept[place]);
-    x.kept[place] := value;
-    remember before x
-  )
-  | _ _ _ -> ()
-
-// Whether the way has taken a byte since it was at this step. One that has not goes round
-// in a circle.
-let is_new : u32 -> u32 -> mut expression -> bool / alloc, fail oom, state :=
-  | n at x when x.turns -> (
-    let place := 2 * x.groups + 2 + n;
-    match kept_at place x with
-      | seen when seen = at + 1 -> false
-      | _ -> (
-        keep place (at + 1) x;
-        true
-      )
-  )
-  | _ _ _ -> true
-
-let kept_at : u32 -> ref expression -> u32 :=
-  | place x when place < vec.len x.kept -> x.kept[place]
-  | _ _ -> nowhere
-
-// Take everything down to a floor from the pile and make it as it was.
-let undo : u32 -> mut expression -> () / state, diverge :=
-  | floor x when floor < vec.len x.pile -> (
-    match vec.pop x.pile with
-      | some (change (place, was)) -> put place was x
-      | _                          -> ();
-    undo floor x
-  )
-  | _ _ -> ()
-
-// Where the way goes on behind a look, or behind what a group has found once more.
-let tries :
-  trial -> u32 -> bytes -> mut expression ->
-    option u32 / alloc, fail oom, fail out_of_steps, state, diverge :=
-  | (looks (side, wanted, body)) at data x -> (
-    let floor := vec.len x.pile;
-    let found := match side with
-      | ahead  -> run anywhere floor body at data x
-      | behind -> run_back floor body at at data x;
-    match (wanted, found) with
-      | (some_way, some _) -> (
-        settle floor x;
-        some at
-      )
-      | (some_way, none)   -> none
-      | (no_way,   none)   -> some at
-      | (no_way, some _)   -> (
-        undo floor x;
-        none
-      )
-  )
-  | (recalls (number, any_case)) at data x -> match group number (vec.view x.kept) with
-    | none -> none
-    | some (from := from, to := to) -> (
-      spend (to - from) x;
-      match comes_again any_case from to at data with
-        | true  -> some (at + (to - from))
-        | false -> none
-    )
-
-// A look back tries the nearest start first.
-let run_back :
-  u32 -> u32 -> u32 -> u32 -> bytes -> mut expression ->
-    option u32 / alloc, fail oom, fail out_of_steps, state, diverge :=
-  | floor body from at data x -> match run (only at) floor body from data x with
-    | none when 0 < from -> run_back floor body (start_before from data) at data x
-    | found              -> found
-
-let start_before : u32 -> bytes -> u32 / diverge :=
-  | at data when 0 < at ∧ at - 1 < slice.len data -> (
-    match data[at - 1] & 192 with
-      | 128 -> start_before (at - 1) data
-      | _   -> at - 1
-  )
-  | _ _ -> 0
-
-// A look has found its body and never comes back for another way of it. So these leave the
-// pile. What its groups have found stays there, to be taken back with the way around it.
-let settle : u32 -> mut expression -> () / state, diverge :=
-  | floor x -> (
-    unmark (vec.len x.pile) floor x;
-    let size := gathered floor floor x;
-    vec.truncate size x.pile
-  )
-
-// The marks of the steps become what they were, the last one first.
-let unmark : u32 -> u32 -> mut expression -> () / state, diverge :=
-  | n floor x when floor < n ∧ n - 1 < vec.len x.pile -> (
-    match x.pile[n - 1] with
-      | change (place, was) when 2 * x.groups + 1 < place -> put place was x
-      | _                                                 -> ();
-    unmark (n - 1) floor x
-  )
-  | _ _ _ -> ()
-
-let gathered : u32 -> u32 -> mut expression -> u32 / state, diverge :=
-  | n size x when n < vec.len x.pile ∧ size < vec.len x.pile -> (
-    match x.pile[n] with
-      | change (place, was) when place < 2 * x.groups + 2 -> (
-        x.pile[size] := change (place, was);
-        gathered (n + 1) (size + 1) x
-      )
-      | _                                                 -> gathered (n + 1) size x
-  )
-  | _ size _ -> size
-
-let comes_again : bool -> u32 -> u32 -> u32 -> bytes -> bool / diverge :=
-  | any_case from to at data when from < to -> (
-    match (from < slice.len data ∧ at < slice.len data) with
-      | true  -> (
-        match alike any_case data[from] data[at] with
-          | true  -> comes_again any_case (from + 1) to (at + 1) data
-          | false -> false
-      )
-      | false -> false
-  )
-  | _ _ _ _ _ -> true
-
-let alike : bool -> u8 -> u8 -> bool :=
-  | false x y -> decide_bool (x = y)
-  | true x y  -> decide_bool (lower x = lower y)
-
-let lower : u8 -> u8 :=
-  | c when 0x41 ≤ c ∧ c ≤ 0x5a -> c + 32
-  | c -> c
 
 // Whether a match is somewhere in a text.
 let {pub} occurs :
@@ -486,11 +268,11 @@ let {pub} occurs :
 // What the groups of the last match have found, for env.std.regex.group. They all took no
 // part if the last search found nothing.
 let {pub} groups : ref expression -> slice u32 :=
-  | x -> first_of (2 * x.groups + 2) (vec.view x.kept)
+  | x -> slots_of slots_at (word_in marks_at x.row) (vec.view x.row)
 
-let first_of : u32 -> slice u32 -> slice u32 :=
-  | n places when n ≤ slice.len places -> places[0..n]
-  | _ places -> places
+let slots_of : u32 -> u32 -> slice u32 -> slice u32 :=
+  | from to row when from ≤ to ∧ to ≤ slice.len row -> row[from..to]
+  | _ _ row -> row[0..0]
 
 // Give every match to step, with what it has made of those before. All searches together
 // take so many steps at most.
@@ -532,4 +314,4 @@ let {pub} number_of : str -> ref expression -> option u32 / diverge :=
 
 // How many groups an expression has beside the match.
 let {pub} count : ref expression -> u32 :=
-  | x -> x.groups
+  | x -> (word_in marks_at x.row - slots_at >> 1) - 1

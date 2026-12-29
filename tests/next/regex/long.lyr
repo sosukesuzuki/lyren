@@ -1,0 +1,100 @@
+// A text that is long enough for the sieves, the sweep with two machines and the entries
+// for two classes. The package regexp of Go 1.26 gave the hashes. The last one of a line
+// is the first one again, from an expression that has learned the text.
+let env.core.(
+  arith.(rem),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  text.(str),
+)
+let env.std.(
+  io.(println),
+  regex,
+  regex.(problem),
+  text.builder,
+  text.builder.(builder),
+)
+let env.sums.(uses, with_hit)
+
+let r := arena 400000000
+
+let main :=
+  | () ->
+    let page := mut (builder.empty_in r)
+    drawn 24000 1 page
+    let text := builder.view page
+    println "${str.len text} bytes"
+    // A window that is the match, one with a way in front of it, and none.
+    over "owning" text
+    over "(?i)the checker" text
+    over "absent" text
+    over raw "(\d{4})-(\d\d)-(\d\d)" text
+    over "所有権"         text
+    over raw "\bTODO\b"   text
+    over raw "\b\w+ing\b" text
+    over raw "[\w.]+@(\w+)\.(\w+)" text
+    over "(?m)^.*TODO.*$" text
+    over "checker|owning|note" text
+    over "[ァ-ヶ]+"    text
+    over "(?m) +$"     text
+    over raw "\w+\s*$" text
+    over raw "^\w+"    text
+    // Matches everywhere, also empty ones and those whose start a trace has to tell.
+    over raw "\w+"    text
+    over raw "\s*"    text
+    over raw "\b"     text
+    over "(a|ab)(b*)" text
+    over raw "\w*1|b" text
+    over ".*é|b"      text
+    over "(\\w+)=(\"[^\"]*\"|\\S+)" text
+    over "(?s)<(.*?)>" text
+    over raw "(?:(a)|(b))+?\s" text
+    over "[^a-z]+" text
+
+let over : str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form text ->
+    let x     := mut (regex.parse_in r form)
+    let first := regex.fold with_hit 0 text x
+    let all   := uses r text x
+    println "${form}: ${first} ${all}, then ${regex.fold with_hit 0 text x}"
+
+let drawn : u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | n seed page ->
+    builder.add (word (rem (seed >> 12) 28)) page
+    match seed >> 24 & 3 with
+      | 0 -> ()
+      | _ -> builder.add " " page
+    drawn (n - 1) (seed * 1664525 + 1013904223) page
+
+let word : u32 -> str :=
+  | 0  -> "the"
+  | 1  -> "checker"
+  | 2  -> "The Checker"
+  | 3  -> "owning"
+  | 4  -> "a"
+  | 5  -> "ab"
+  | 6  -> "abab"
+  | 7  -> "b"
+  | 8  -> "x1"
+  | 9  -> "2026-12-29"
+  | 10 -> "10.0.0.255"
+  | 11 -> "ada@example.org"
+  | 12 -> "key=value"
+  | 13 -> "k=\"v w\""
+  | 14 -> "<a id=1>"
+  | 15 -> "</a>"
+  | 16 -> "[x](y)"
+  | 17 -> "// note"
+  | 18 -> "所有権"
+  | 19 -> "カタカナ"
+  | 20 -> "é"
+  | 21 -> "aB"
+  | 22 -> "0"
+  | 23 -> "  "
+  | 24 -> "\n"
+  | 25 -> "\n"
+  | 26 -> ","
+  | _  -> "TODO"

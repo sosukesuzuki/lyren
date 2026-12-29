@@ -1,0 +1,61 @@
+// Searches of the engine that goes back for which few steps have to do, and one that has
+// to stop when its steps are used up. The answers follow from the texts.
+let env.core.(
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(
+  io.(println),
+  regex.backtrack,
+  regex.backtrack.(hit, out_of_steps, problem),
+  text.builder,
+  text.builder.(builder),
+)
+
+let r := arena 40000000
+
+let main :=
+  | () ->
+    // No match can start anywhere, not at the end either.
+    over 0 raw "(?<=.*: )\d+" 2000 "word " ""
+    over 0 raw "(\d*,?)+;"    2000 "word " ""
+    // A look goes its ways in the order that is written.
+    over 400 "(?<=^(?:a?){25})b" 25 "a" "b"
+    over 400 raw "^(?=(?:\w{1,8}-?){1,8}$)(\w)\1" 60 "a" ""
+    // A search that stops now and then loses no step, also within a reference.
+    over 100010 raw "\w+" 100000 "a" ""
+    over 40000 raw "^(a+)-\1$" 5000 "a" "-"
+    over 10100 raw "^((?:a{100}){50})\1$" 10000 "a" ""
+    over 9000  raw "^((?:a{100}){50})\1$" 10000 "a" ""
+    // A look with a long tail tries it at the end alone.
+    over 20100 raw "^(?=\w*\d\d\d\d$)"  10000 "1" ""
+    over 20100 raw "^(?=\d*0000000001)" 10000 "0" "1"
+    // The steps in front of a memory count too, or this would take many seconds.
+    over 1000000 "(?:a|a)*b|cx{0,1000}" 300 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac" ""
+
+let over :
+  u32 -> str -> u32 -> str -> str ->
+    () / alloc, fail oom, fail problem, log, state, diverge :=
+  | steps form times part end ->
+    let page := mut (builder.empty_in r)
+    added times part page
+    builder.add end page
+    let x    := mut (backtrack.parse_in r form)
+    let text := builder.view page
+    match with (attempt out_of_steps) (backtrack.fold steps counted 0 text x) with
+      | ok n  -> println "${form} in ${steps} steps: ${n} matches"
+      | err _ -> println "${form} in ${steps} steps: too few"
+
+let counted : u32 -> hit -> u32 :=
+  | n _ -> n + 1
+
+let added : u32 -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | n part page -> (
+    builder.add part page;
+    added (n - 1) part page
+  )

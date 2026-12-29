@@ -23,6 +23,10 @@ let main :=
   | () -> (
     let x := mut (regex.parse_in r "(?<one>a)(b)?|(é)|$");
     offsets 0 "aé" x;
+    let empty := mut (regex.parse_in r "x*");
+    println "within a character: ${told (regex.here 2 "aé" empty)}";
+    let inner := regex.groups_of (hit (from := 2, to := 2)) "aé" empty;
+    println "and its groups: ${told (regex.group 0 inner)}";
     places "all"       (0, 2) x;
     places "no way"    (1, 3) x;
     places "too short" (0, 0) x;

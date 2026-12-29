@@ -1,0 +1,112 @@
+// env.std.regex.table: where things stand in the table of an expression, see design.md.
+//
+// One vec of words has all that a search reads. It starts with the class of each byte.
+// Then come the words below, the places of the groups and at last the states.
+let env.core.num.(u32)
+
+// How many classes there are, and where the places of the groups and the states begin.
+let {pub} width_at : u32 := 256
+
+let {pub} places_at : u32 := 257
+
+let {pub} states_at : u32 := 258
+
+// How a search goes about its work, and for how many bytes more, see sieve.lyr.
+let {pub} plan_at : u32 := 259
+
+let {pub} credit_at : u32 := 260
+
+let {pub} rest_at : u32 := 261
+
+// How many bytes the machine reads before its states get entries for two classes, and
+// the place from which they have none.
+let {pub} cold_at : u32 := 262
+
+let {pub} paired_at : u32 := 263
+
+// Where the last trace has stopped, and the state that was made first.
+let {pub} traced_at : u32 := 264
+
+let {pub} root_at : u32 := 265
+
+// How many bytes the window of the sieves has, how many of a match stand in front of it
+// at most, and with 1 that its last byte may be the end of the text. The word for an
+// exact window says that it is a match.
+let {pub} size_at : u32 := 266
+
+let {pub} reach_at : u32 := 267
+
+let {pub} ends_at : u32 := 268
+
+let {pub} exact : u32 := 2
+
+// Up to which offset the matches of a text are found one by one, and how many bytes all
+// searches of it may still read, see sweep.lyr.
+let {pub} singly_at : u32 := 269
+
+let {pub} allowed_at : u32 := 270
+
+// Three words for each of three probes: its place in the window, the bits that it asks
+// for and their values.
+let {pub} probes_at : u32 := 271
+
+// The word of a byte has a bit for each place of the window where it cannot stand, and
+// the highest one if it can stand in front of the window.
+let {pub} window_at : u32 := 280
+
+// Eight words for each class of the byte in front of a search: the state that it starts
+// with in each mode.
+let {pub} starts_at : u32 := 536
+
+// The plans. The machine reads each byte, or one of two sieves says where it has to, or a
+// match can only end where the text does, or only start there. A sieve that does not pay
+// gives way to the plan below it.
+let {pub} plain : u32 := 0
+
+let {pub} shifted : u32 := 1
+
+let {pub} sifted : u32 := 2
+
+let {pub} at_end : u32 := 3
+
+let {pub} at_start : u32 := 4
+
+// The modes. A machine looks for the first match, for all of them, for the one that
+// starts here, or for each end of a way from here. One that is traced has that more, and
+// its states say how their ways came about.
+let {pub} for_first : u32 := 0
+
+let {pub} for_all : u32 := 1
+
+let {pub} for_here : u32 := 2
+
+let {pub} for_ends : u32 := 3
+
+let {pub} traced : u32 := 4
+
+// A state goes by the place of its row, and the four low bits of that are news about the
+// byte that led there. All ways of the state began with it. A match ended in front of it.
+// One did whose start is not known. No way is left.
+let {pub} began : u32 := 1
+
+let {pub} ended : u32 := 2
+
+let {pub} hidden : u32 := 4
+
+let {pub} idle : u32 := 8
+
+// The first three at once stand for an empty match.
+let {pub} empty : u32 := 7
+
+// The two that say that a match has ended.
+let {pub} any_end : u32 := 6
+
+// The entries that are no states. Nobody has asked for the first one yet, and no match
+// comes behind the second one. Both lie far behind the table and have news, so they stop
+// each loop.
+let {pub} unknown : u32 := 0x7fffffff
+
+let {pub} dead : u32 := 0x7ffffffc
+
+// In the place of the end of a match: a trace has to tell where it starts and ends.
+let {pub} blurred : u32 := 0xfffffffe

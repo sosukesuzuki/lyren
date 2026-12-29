@@ -1,0 +1,99 @@
+// Time one case on env.std.regex, see README.md:
+//
+//     run WORK EXPRESSION FORM < TEXT
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.timing.(mixed, read, shortest, text_of, with_bytes, with_words, word)
+let env.std.(io.(println), regex, regex.(hit, regex), text.builder)
+
+let r := arena 4000000000
+
+let main :=
+  | () -> (
+    let (work, source, given) := (word 0, word 1, word 2);
+    let data := mut (vec.empty_in r ());
+    let ends := mut (vec.empty_in r ());
+    let page := mut (builder.empty_in r);
+    read data ends;
+    let text  := text_of (vec.view data);
+    let form  := string.view given;
+    let lines := vec.view ends;
+    let x     := mut (regex.parse_in r (string.view source));
+    let sum   := mut (u32 0);
+    let time  := shortest 0 0 0xffffffffffff (
+      | () -> (
+        builder.clear page;
+        sum := match string.view work with
+          | "count"  -> regex.fold  with_hit  0 text x
+          | "split"  -> regex.split with_part 0 text x
+          | "groups" -> all_groups (regex.first text x) 0 text x
+          | "occurs" -> each_line 0 0 0 0 lines text x
+          | "whole"  -> each_line 1 0 0 0 lines text x
+          | "fields" -> each_line 2 0 0 0 lines text x
+          | "parse"  -> anew 100 0 (string.view source) lines text
+          | _ -> (
+            regex.replace form text x page;
+            0
+          );
+        0
+      )
+    );
+    println "${with_bytes 0 sum (str.bytes (builder.view page))} ${time}"
+  )
+
+let with_hit : u32 -> hit -> u32 :=
+  | sum found -> mixed (mixed sum found.from) found.to
+
+let with_part : u32 -> str -> u32 :=
+  | sum part -> mixed sum (str.len part)
+
+let all_groups :
+  option hit -> u32 -> str -> mut regex -> u32 / alloc, fail oom, state, diverge :=
+  | none sum _ _ -> sum
+  | (some found) sum text x -> (
+    let more := with_words 0 sum (regex.groups_of found text x);
+    all_groups (regex.after found text x) more text x
+  )
+
+// Ask each line whether it has a match, whether it is one, or for its groups.
+let each_line :
+  u32 -> u32 -> u32 -> u32 -> slice u32 -> str -> mut regex ->
+    u32 / alloc, fail oom, state, diverge :=
+  | asks n from sum ends text x when n < slice.len ends -> (
+    let line := regex.part (hit (from := from, to := ends[n])) text;
+    let more := match asks with
+      | 0 -> (
+        match regex.occurs line x with
+          | true  -> mixed sum n
+          | false -> sum
+      )
+      | 1 -> (
+        match regex.whole line x with
+          | true  -> mixed sum n
+          | false -> sum
+      )
+      | _ -> match regex.first line x with
+        | some found -> with_words 0 sum (regex.groups_of found line x)
+        | none       -> sum;
+    each_line asks (n + 1) (ends[n] + 1) more ends text x
+  )
+  | _ _ _ sum _ _ _ -> sum
+
+// Read the expression so many times, and take the groups of the first line with each.
+let anew :
+  u32 -> u32 -> str -> slice u32 -> str ->
+    u32 / alloc, fail oom, fail regex.problem, state, diverge :=
+  | n sum source ends text when 0 < n ∧ 0 < slice.len ends -> (
+    let x    := mut (regex.parse_in r source);
+    let more := each_line 2 0 0 sum ends[0..1] text x;
+    anew (n - 1) more source ends text
+  )
+  | _ sum _ _ _ -> sum

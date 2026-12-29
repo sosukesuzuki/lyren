@@ -1,0 +1,47 @@
+// The pieces of the input of replay.lyr and replay_back.lyr, and how a hash grows.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+
+let {pub} text_of : bytes -> str :=
+  | data -> match str.from_utf8 data with
+    | ok text -> text
+    | err _   -> ""
+
+// The first byte of the piece at an offset, the rest of it and the offset of the next
+// one.
+let {pub} piece_at : u32 -> str -> (u8, str, u32) / diverge :=
+  | at input ->
+    let end := end_from at input
+    match (str.get at input, str.slice (at + 1) end input) with
+      | (some sign, ok rest) -> (sign, rest, end + 1)
+      | _                    -> (0,    "",   end + 1)
+
+let end_from : u32 -> str -> u32 / diverge :=
+  | at input -> match str.get at input with
+    | none    -> at
+    | some 30 -> at
+    | some _  -> end_from (at + 1) input
+
+let {pub} mixed : u32 -> u32 -> u32 :=
+  | sum n -> (sum ^ (sum >> 15)) * 16777619 + n + 1
+
+let {pub} with_truth : u32 -> bool -> u32 :=
+  | sum true  -> mixed sum 1
+  | sum false -> mixed sum 0
+
+let {pub} with_words : u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | n sum xs when n < slice.len xs -> with_words (n + 1) (mixed sum xs[n]) xs
+  | _ sum _ -> sum
+
+let {pub} with_bytes : u32 -> u32 -> bytes -> u32 / diverge :=
+  | n sum xs when n < slice.len xs -> with_bytes (n + 1) (mixed sum (u32 xs[n])) xs
+  | _ sum _ -> sum
+
+let env.module := env.pieces

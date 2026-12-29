@@ -1,638 +1,473 @@
-// env.std.regex.states: two machines that go through a text, see README.md.
+// env.std.regex.states: the machine of an expression, see design.md.
 //
-// The first one goes forward. Its state is what a search still tries at a place: the
-// steps in front of the next byte, the best way first. The second one goes backward from
-// the end of a match, and its state is the set of the steps from which the bytes behind
-// a place lead to that end. Both make a state when a text leads there and keep the step
-// from a state with a class of bytes in a row, so most bytes cost two loads.
+// A state is what a search still tries at a place: its ways, the best one first. The
+// machine makes a state when a text leads there and keeps it in the row of the one
+// before, so most bytes cost two loads.
 //
-// An edge asks for the byte on each side, so a machine looks at the edges between two
+// An edge asks for the byte on each side, so the machine follows the forks between two
 // bytes when it takes the second one. A match shows itself one byte late for that.
 let env.core.(
   array.(slice, vec),
-  bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail, state),
-  failure.(oom),
-  mem.(alloc, mut, provider, ref),
-  num.(u32, u64, u8),
-  option.(none, some),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut, provider),
+  num.(u32),
+  option.(some),
   result.(err, ok),
   text.(bytes),
 )
 let env.std.(
-  hash, hash_map,
-  hash_map.(hash_map),
   regex.code.(
-    accepts, class_of, code, done, fork, holds, into_at, kind_at, kind_before, kind_of,
-    note, pass, probe, push, step_at, take
+    append, class_at, code, done, fill, fork, holds, inside, kind_of, note, nowhere,
+    overwrite, pass, put, row_of, starts_text, step, step_at, take, word, word_in
   ),
-  regex.tree.(edge),
-  vec,
+  regex.hits.(hit),
+  regex.table.(
+    at_start, began, cold_at, dead, empty, ended, for_all, for_ends, for_here, hidden,
+    idle, paired_at, places_at, plain, root_at, singly_at, starts_at, states_at, traced,
+    unknown, width_at, window_at
+  ),
+  regex.tree.(grows, least, name, push),
 )
 
-// The states of both machines one after another. rows has an entry for each class of
-// bytes and then the place where the state stands in sets, and a state goes by the place
-// of its row. sets has the size of a state, a word for it and what it tries. The first
-// state is none. Behind its row are the states with which a machine can start, as far as
-// they are known. turns counts how often the table has started anew.
-let {pub} table := (
-  rows  : vec u32,
-  sets  : vec u32,
-  known : hash_map u64 u32,
-  turns : u32
+// An expression that is ready. Only parse_in makes one. What a search seldom needs lies
+// in a vec of one element, so a function that has some of them keeps two words of each.
+let {pub} regex := (
+  table  : vec u32,
+  inside : vec parts
 )
 
-// marks says when a walk has been at a step the last time, for steps and for what is in
-// next. next is the state that is being made and todo what the walk has to come back to.
-let {pub} machine := (
+let {pub} parts := (
+  names : vec name,
+  maker : maker,
+  trail : vec u32,
+  stops : vec u32,
+  found : vec hit,
+  later : vec u32,
+  row   : vec u32,
+  seen  : vec u32
+)
+
+// What makes a state. marks has three words for each step: when a walk was there last,
+// when it became a way of the next state, and 1 if a match ends behind it whatever comes.
+// next is the state in the making and paths how each of its ways came about. end is the
+// path of the first way that has ended a match, or 0, and sure is 1 once a way of the
+// next state will end one.
+let {pub} maker := (
   code  : code,
-  stops : bool,
-  table : table,
   marks : vec u32,
+  next  : vec u32,
+  paths : vec u32,
+  todo  : vec (u32, u32),
   time  : u32,
-  todo  : vec u32,
-  next  : vec u32
+  end   : u32,
+  sure  : u32
 )
 
-// An entry is the next state. matched is added if a match ends in front of the byte, or
-// starts behind it. finished says that no state follows, and unknown that nobody has
-// asked for this entry before.
-let {pub} matched : u32 := 0x40000000
+// So many bytes a new expression reads before it spends anything on being faster.
+let first_rest : u32 := 32767
 
-let {pub} finished : u32 := 0x80000000
+// The states in so many words have entries for two classes, if there are less than 32.
+let most_paired : u32 := 12000
 
-let {pub} unknown : u32 := 0xffffffff
+// A table with more words than these starts anew. That is a little less than 2^19.
+let {pub} most_words : u32 := 520000
 
-let {pub} nowhere : u32 := 0xffffffff
+let {pub} regex_in : provider -> vec name -> u32 -> code -> regex / grows :=
+  | p names groups c ->
+    let table  := mut (vec.empty_in p ())
+    let inside := mut (vec.empty_in p ())
+    let places := starts_at + 8 * c.width
+    let states := places + 2 * groups + 2
+    append (part_of 0 256 (vec.view c.classes)) table
+    push c.width table
+    push places table
+    push states table
+    match starts_text c.entry (vec.view c.steps) with
+      | true  -> push at_start table
+      | false -> push plain    table
+    fill 3 first_rest table
+    push 0 table
+    fill (window_at - vec.len table) unknown table
+    append (part_of 0 256 (vec.view c.classes)) table
+    fill (states - starts_at) unknown table
+    push (parts_in p names (maker_in p c)) inside
+    regex (table := table, inside := inside)
 
-let behind : u32 := 16
+let parts_in : provider -> vec name -> maker -> parts :=
+  | p names m ->
+    parts (
+      names := names,
+      maker := m,
+      trail := vec.empty_in p (),
+      stops := vec.empty_in p (),
+      found := vec.empty_in p (),
+      later := vec.empty_in p (),
+      row   := vec.empty_in p (),
+      seen  := vec.empty_in p ()
+    )
 
-// How many starts there are: two of the first machine for each thing that an edge asks
-// for, and then one of the second.
-let starts : u32 := 15
-
-// A table with more entries than this starts anew, and so does one whose sets take four
-// times as much.
-let most : u32 := 65536
-
-let {pub} machine_in : provider -> code -> machine / alloc, fail oom, state, diverge :=
-  | p c -> (
-    let steps := vec.len c.steps;
-    let t     := mut (
-      table (
-        rows  := vec.empty_in p (),
-        sets  := vec.empty_in p (),
-        known := hash_map.empty_in p,
-        turns := 0
-      )
-    );
-    clear c.width t;
-    let marks := mut (vec.empty_in p ());
-    vec.grow (2 * steps) (| (_ : u32) -> 0) marks;
-    machine (
+let maker_in : provider -> code -> maker / grows :=
+  | p c ->
+    let marks := mut (vec.empty_in p ())
+    mark_steps 0 (vec.view c.steps) marks
+    maker (
       code  := c,
-      stops := true,
-      table := t,
       marks := marks,
-      time  := 0,
+      next  := vec.empty_in p (),
+      paths := vec.empty_in p (),
       todo  := vec.empty_in p (),
-      next  := vec.empty_in p ()
+      time  := 0,
+      end   := 0,
+      sure  := 0
     )
-  )
 
-// Whether a match keeps the machine from going the ways behind it, as a search wants it.
-// One that goes on finds where any match ends.
-let {pub} stop_at_match : bool -> mut machine -> () / alloc, fail oom, state, diverge :=
-  | stops m -> (
-    m.stops := stops;
-    clear m.code.width m.table
-  )
-
-// Forget all states but the first one.
-let clear : u32 -> mut table -> () / alloc, fail oom, state, diverge :=
-  | width t -> (
-    vec.truncate 0 t.rows;
-    vec.truncate 0 t.sets;
-    hash_map.clear t.known;
-    t.turns := t.turns + 1;
-    vec.grow (width + 1) (| (_ : u32) -> finished) t.rows;
-    vec.grow starts (| (_ : u32) -> unknown) t.rows
-  )
-
-// The end of the first match from an offset on, or nowhere. Of those that start first it
-// is the one that an engine would find that tries one way after another. If it may not
-// start later, only a match at this offset counts.
-let {pub} end_from :
-  bool -> u32 -> bytes -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | later at data m -> (
-    let before := kind_before at data m.code;
-    let start  := begin_forward later before m;
-    forward start at nowhere data m
-  )
-
-// A state of the machine that goes forward starts with twice what an edge asks for
-// before it, and one more while a match may still start at a later place.
-let {pub} begin_forward :
-  bool -> u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | later before m -> (
-    let head := match later with
-      | true  -> 2 * before + 1
-      | false -> 2 * before;
-    match row_entry (m.code.width + 1 + head) m.table with
-      | 0xffffffff -> (
-        vec.truncate 0 m.next;
-        push head m.next;
-        match later with
-          | true  -> ()
-          | false -> push m.code.entry m.next;
-        started head m
-      )
-      | start -> start
-  )
-
-// The state in next, which is known as one of the starts from now on.
-let started : u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | which m -> (
-    let start := in_table m.code.width true m.next m.table;
-    put_word (m.code.width + 1 + which) start m.table.rows;
-    start
-  )
-
-let forward :
-  u32 -> u32 -> u32 -> bytes -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | here at last data m -> (
-    let (here, at, last) := glide (vec.view m.code.bytes) (
-      vec.view m.table.rows
-    ) data here at last;
-    match here with
-      | 0 -> last
-      | _ -> (
-        let class := match at < slice.len data with
-          | true  -> class_of (byte_at at data) m.code
-          | false -> m.code.width - 1;
-        match step_forward here class m with
-          | next when next < matched ∧ at < slice.len data ->
-            forward next (at + 1) last data m
-          | next when next < matched -> last
-          | next when next < finished ∧ at < slice.len data ->
-            forward (next - matched) (at + 1) at data m
-          | next when next < finished -> at
-          | _                         -> last
-      )
-  )
-
-let byte_at : u32 -> bytes -> u8 :=
-  | at data when at < slice.len data -> data[at]
-  | _ _ -> 0
-
-// Go on while the entries are known: the state, the offset and the last end of a match.
-let glide :
-  bytes -> slice u32 -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) / diverge :=
-  | classes rows data here at last when at < slice.len data -> (
-    match entry classes rows here data[at] with
-      | next when next = here     -> glide classes rows data here (at + 1) last
-      | next when next < matched  -> glide classes rows data next (at + 1) last
-      | next when next < finished ->
-        glide classes rows data (next - matched) (at + 1) at
-      | 0x80000000 -> (0,    at, last)
-      | _          -> (here, at, last)
-  )
-  | _ _ _ here at last -> (here, at, last)
-
-let entry : bytes -> slice u32 -> u32 -> u8 -> u32 :=
-  | classes rows here byte when u32 byte < slice.len classes -> (
-    match here + u32 classes[u32 byte] with
-      | place when place < slice.len rows -> rows[place]
-      | _                                 -> unknown
-  )
-  | _ _ _ _ -> unknown
-
-// The entry of a state and a class, which is made if nobody has asked for it before. If
-// the table starts anew for that, the state has no row there any more.
-let {pub} step_forward :
-  u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | here class m -> match row_entry (here + class) m.table with
-    | 0xffffffff -> (
-      let turns := m.table.turns;
-      let next  := made_forward here class m;
-      match m.table.turns with
-        | now when now = turns -> keep_entry (here + class) next m.table
-        | _                    -> ();
-      next
-    )
-    | next -> next
-
-let row_entry : u32 -> ref table -> u32 :=
-  | place t when place < vec.len t.rows -> t.rows[place]
-  | _ _ -> unknown
-
-let keep_entry : u32 -> u32 -> mut table -> () / state :=
-  | place next t when place < vec.len t.rows -> (
-    t.rows[place] := next;
-    ()
-  )
+// Only the body of a loop stands behind the step that leads to it, and it comes back
+// there.
+let mark_steps : u32 -> slice step -> mut (vec u32) -> () / grows :=
+  | n steps marks when n < slice.len steps ->
+    let sure := match steps[n] with
+      | done           -> 1
+      | note (_, next) -> word_in (3 * next + 2) marks
+      | fork (a, b)    -> (word_in (3 * a + 2) marks | word_in (3 * b + 2) marks)
+      | _              -> 0
+    fill 2 0 marks
+    push sure marks
+    mark_steps (n + 1) steps marks
   | _ _ _ -> ()
 
-let made_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | here class m -> (
-    let from  := set_of here m.code.width m.table;
-    let stop  := from + word_at (from - 1) m.table.sets;
-    let head  := word_at from m.table.sets;
-    let sides := (head >> 1, kind_of class m.code);
-    vec.truncate 0 m.next;
-    push (2 * kind_of class m.code) m.next;
-    tick m;
-    let found := match try_all (from + 1) stop sides class m with
-      | true  -> true
-      | false -> match head & 1 with
-        | 0 -> false
-        | _ -> (
-          put_word 0 (2 * kind_of class m.code + 1) m.next;
-          vec.truncate 0 m.todo;
-          push m.code.entry m.todo;
-          try_ways false sides class m
-        );
-    match found with
-      | true  -> put_word 0 (2 * kind_of class m.code) m.next
-      | false -> ();
-    match m.stops with
-      | true  -> ()
-      | false -> (
-        vec.truncate 1 m.next;
-        in_order 0 m
-      );
-    let next := match (vec.len m.next, word_at 0 m.next & 1) with
-      | (1, 0) -> 0
-      | _      -> in_table m.code.width true m.next m.table;
-    match (found, next) with
-      | (true, _)  -> next + matched
-      | (false, 0) -> finished
-      | _          -> next
-  )
+// The state with which a search in a mode starts at an offset.
+let {pub} begin : u32 -> u32 -> bytes -> mut regex -> u32 / grows :=
+  | mode at data x ->
+    let table := vec.view x.table
+    let class := class_at (at - 1) data table
+    match word (starts_at + 8 * class + mode) table with
+      | 0x7fffffff -> start_in mode class x
+      | start      -> start
 
-// The steps of the next state again, by their numbers.
-let in_order : u32 -> mut machine -> () / alloc, fail oom, state, diverge :=
-  | n m when n < vec.len m.code.steps -> (
-    match word_at (n + vec.len m.code.steps) m.marks with
-      | time when time = m.time -> push n m.next
-      | _                       -> ();
-    in_order (n + 1) m
-  )
-  | _ _ -> ()
+let start_in : u32 -> u32 -> mut regex -> u32 / grows :=
+  | mode class x when 0 < vec.len x.inside ->
+    with_room mode class x.inside[0].maker x.table
+  | _ _ _ -> dead
 
-// Where the word for a state stands.
-let set_of : u32 -> u32 -> ref table -> u32 :=
-  | here width t -> word_at (here + width) t.rows + 1
-
-let word_at : u32 -> ref (vec u32) -> u32 :=
-  | n xs when n < vec.len xs -> xs[n]
-  | _ _ -> 0
-
-let put_word : u32 -> u32 -> mut (vec u32) -> () / state :=
-  | n x xs when n < vec.len xs -> (
-    xs[n] := x;
-    ()
-  )
-  | _ _ _ -> ()
-
-// Whether a match ends here, on the way of one of the steps from a place on. What is
-// behind such a step does not count any more if the machine stops there.
-let try_all :
-  u32 -> u32 -> (u32, u32) -> u32 -> mut machine ->
-    bool / alloc, fail oom, state, diverge :=
-  | n stop sides class m when n < stop -> (
-    vec.truncate 0 m.todo;
-    push (word_at n m.table.sets) m.todo;
-    match try_ways false sides class m with
-      | true when m.stops -> true
-      | true  -> (
-        let _ := try_all (n + 1) stop sides class m;
-        true
-      )
-      | false -> try_all (n + 1) stop sides class m
-  )
-  | _ _ _ _ _ -> false
-
-// Follow the last step to do and what it leads to, the first way first, up to the steps
-// that take a byte. One that takes this class leads into the next state.
-let try_ways :
-  bool -> (u32, u32) -> u32 -> mut machine -> bool / alloc, fail oom, state, diverge :=
-  | found sides class m -> match vec.pop m.todo with
-    | none   -> found
-    | some n -> match is_new n m with
-      | false -> try_ways found sides class m
-      | true  -> match step_at n m.code with
-        | done when m.stops -> true
-        | done              -> try_ways true sides class m
-        | take (bytes, next)   -> (
-          lead_to bytes next class m;
-          try_ways found sides class m
-        )
-        | fork (first, second) -> (
-          push second m.todo;
-          push first  m.todo;
-          try_ways found sides class m
-        )
-        | note (_, next)    -> (
-          push next m.todo;
-          try_ways found sides class m
-        )
-        | pass (here, next) -> (
-          pass_to here next sides m;
-          try_ways found sides class m
-        )
-        | probe _ -> try_ways found sides class m
-
-// Start another walk. A number that comes again would find the marks of the walk that
-// had it before, so the marks start anew with the numbers.
-let {pub} tick : mut machine -> () / state, diverge :=
-  | m -> (
-    m.time := m.time + 1;
-    match m.time with
-      | 0 -> (
-        unmark 0 m.marks;
-        m.time := 1;
-        ()
-      )
-      | _ -> ()
-  )
-
-let unmark : u32 -> mut (vec u32) -> () / state, diverge :=
-  | n marks when n < vec.len marks -> (
-    marks[n] := 0;
-    unmark (n + 1) marks
-  )
-  | _ _ -> ()
-
-// Whether this walk has not been here before.
-let {pub} is_new : u32 -> mut machine -> bool / state :=
-  | n m when n < vec.len m.marks -> (
-    match m.marks[n] with
-      | time when time = m.time -> false
-      | _ -> (
-        m.marks[n] := m.time;
-        true
-      )
-  )
-  | _ _ -> false
-
-// The step behind one that takes this class is part of the next state.
-let lead_to : u32 -> u32 -> u32 -> mut machine -> () / alloc, fail oom, state :=
-  | bytes next class m when accepts bytes class m.code -> (
-    match is_new (next + vec.len m.code.steps) m with
-      | true  -> push next m.next
+let with_room : u32 -> u32 -> mut maker -> mut (vec u32) -> u32 / grows :=
+  | mode class m table ->
+    match is_full (vec.len m.next) table with
+      | true  -> forget table
       | false -> ()
+    started mode class m table
+
+// A state has a head and then the step of each way. The head has the news in its low four
+// bits, then three for the mode, one that says whether a match may still start, three for
+// the kind of the byte before and at last how many ways began where the first one did.
+let {pub} started : u32 -> u32 -> mut maker -> mut (vec u32) -> u32 / grows :=
+  | mode class m table ->
+    let head := mode << 4 | kind_of class (vec.view m.code.classes) << 8
+    vec.truncate 0 m.next
+    match mode & for_here with
+      | 0 -> push (head | 128) m.next
+      | _ -> (
+        push (head | 2048) m.next;
+        push m.code.entry m.next
+      )
+    let start := in_table m table
+    put (starts_at + 8 * class + mode) start table
+    start
+
+// Make the entry of a state for the byte at an offset, or for the end of the text. The
+// answer is the state, which has another place if the table was full.
+let {pub} learn : u32 -> u32 -> bytes -> mut regex -> u32 / grows :=
+  | here at data x when 0 < vec.len x.inside ->
+    learned here at data x.inside[0].maker x.table
+  | here _ _ _ -> here
+
+let {pub} learned : u32 -> u32 -> bytes -> mut maker -> mut (vec u32) -> u32 / grows :=
+  | here at data m table ->
+    let class := class_at at data (vec.view m.code.classes)
+    let room  := match is_full (vec.len m.next) table with
+      | true  -> moved here m table
+      | false -> here
+    settle room class (advance room class m table) m table
+    room
+
+// A table that gets no more room from its provider is full, too. From then on its states
+// do without the entries for two classes, which are less than 1,000 words. The next
+// state has about as many ways as the last one.
+let {pub} is_full : u32 -> mut (vec u32) -> bool / grows :=
+  | _ table when most_words < vec.len table -> true
+  | ways table ->
+    let size    := vec.len table
+    let room    := 257 + 4 * ways + least 1000 (word_in paired_at table)
+    let refused := is_refused (size + room) table
+    vec.truncate size table
+    refused
+
+let is_refused : u32 -> mut (vec u32) -> bool / grows :=
+  | size table when size ≤ vec.capacity table -> false
+  | size table -> match vec.push 0 table with
+    | ok _  -> is_refused size table
+    | err _ ->
+      put paired_at 0 table
+      true
+
+// A sweep that has filled the table does not pay, see sweep.lyr.
+let moved : u32 -> mut maker -> mut (vec u32) -> u32 / grows :=
+  | here m table ->
+    vec.truncate 0 m.next
+    append (words_of here (vec.view table)) m.next
+    put singly_at nowhere table
+    anew m table
+
+// Forget all states but the one in the making.
+let {pub} anew : mut maker -> mut (vec u32) -> u32 / grows :=
+  | m table -> (
+    forget table;
+    in_table m table
   )
+
+let forget : mut (vec u32) -> () / state, diverge :=
+  | table ->
+    vec.truncate (word_in states_at table) table
+    put root_at unknown table
+    overwrite starts_at (word_in places_at table) unknown table
+
+// Count some bytes that a search has read. Once these are enough, the table starts anew
+// with the longer rows.
+let {pub} warm_up : u32 -> mut (vec u32) -> () / state, diverge :=
+  | read table -> match word_in cold_at table with
+    | 0 -> ()
+    | left when read < left              -> put cold_at (left - read) table
+    | _ when 31 < word_in width_at table -> put cold_at 0 table
+    | _ ->
+      put cold_at 0 table
+      put paired_at most_paired table
+      forget table
+
+// In front of the row of a state stand its head and ways, how many words these are, its
+// hash and four later states, by two more bits of the hash. Those make a tree.
+let {pub} words_of : u32 -> slice u32 -> slice u32 :=
+  | here table -> part_of (here - 6 - word (here - 6) table) (here - 6) table
+
+let {pub} part_of : u32 -> u32 -> slice u32 -> slice u32 :=
+  | from to xs when from ≤ to ∧ to ≤ slice.len xs -> xs[from..to]
+  | _ _ xs -> xs
+
+// The place of the state in the making.
+let {pub} in_table : mut maker -> mut (vec u32) -> u32 / grows :=
+  | m table ->
+    let hash := hashed 0 0 (vec.view m.next)
+    let slot := slot_for root_at hash hash (vec.view m.next) (vec.view table)
+    match word_in slot table with
+      | 0x7fffffff ->
+        let head := word_in 0 m.next
+        fill (head - vec.len table - vec.len m.next - 6 & 15) 0 table
+        append (vec.view m.next) table
+        push (vec.len m.next) table
+        push hash table
+        let here := vec.len table + 4
+        let rows := match head & 64 with
+          | 0 when here < word_in paired_at table -> m.code.width
+          | traces -> 1 + (traces >> 6)
+        fill (4 + rows * m.code.width) unknown table
+        put slot here table
+        here
+      | here -> here
+
+let hashed : u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | n hash xs when n < slice.len xs ->
+    hashed (n + 1) (((hash << 5 | hash >> 27) ^ xs[n]) * 0x9e3779b1) xs
+  | _ hash _ -> hash
+
+let slot_for : u32 -> u32 -> u32 -> slice u32 -> slice u32 -> u32 / diverge :=
+  | slot bits hash next table -> match word slot table with
+    | 0x7fffffff -> slot
+    | here ->
+      match is_like (word (here - 5) table ^ hash) 0 next (words_of here table) with
+        | true  -> slot
+        | false -> slot_for (here - 1 - (bits >> 30)) (bits << 2) hash next table
+
+// Whether two rows are the same from n on, if nothing has differed so far.
+let is_like : u32 -> u32 -> slice u32 -> slice u32 -> bool / diverge :=
+  | 0 n xs ys when n < slice.len xs -> is_like (xs[n] ^ word n ys) (n + 1) xs ys
+  | 0 n _ ys -> slice.len ys ≤ n
+  | _ _ _ _  -> false
+
+// What all ways of a state have in common at a byte: the mode, the kinds on both sides of
+// the place, and the class of the byte.
+let turn := (
+  mode   : u32,
+  before : u32,
+  after  : u32,
+  class  : u32
+)
+
+// Let the ways of a state take a byte of a class, and give the news of that. The ways
+// that began together with the first one are the leaders. A search knows where that was.
+let {pub} advance : u32 -> u32 -> mut maker -> mut (vec u32) -> u32 / grows :=
+  | here class m table ->
+    let from := here - 6 - word_in (here - 6) table
+    let head := word_in from table
+    let t    := turn (
+      mode   := head >> 4 & 7,
+      before := head >> 8 & 7,
+      after  := kind_of class (vec.view m.code.classes),
+      class  := class
+    )
+    clear m
+    try_ways from 1 (head >> 11) t m table
+    let leaders := vec.len m.next - 1
+    let ending  := match m.end with
+      | 0 -> hidden
+      | _ -> ended
+    try_ways from ((head >> 11) + 1) (here - 7 - from) t m table
+    let older := vec.len m.next - 1
+    finish leaders older (head & 128) (
+      end_or_start ending older (head & 128) t m table
+    ) t m
+
+// Before the time of the walks comes round, the marks start anew.
+let clear : mut maker -> () / grows :=
+  | m when 0xfffffff0 < m.time ->
+    vec.truncate 0 m.marks
+    mark_steps 0 (vec.view m.code.steps) m.marks
+    m.time := 0
+    clear m
+  | m ->
+    vec.truncate 0 m.next
+    vec.truncate 0 m.paths
+    vec.truncate 0 m.todo
+    push 0 m.next
+    push 1 m.paths
+    m.time := (m.time | 1) + 1
+    m.end := 0
+    (
+      m.sure := 0;
+    )
+
+let try_ways : u32 -> u32 -> u32 -> turn -> mut maker -> mut (vec u32) -> () / grows :=
+  | _ n last t m _ when last < n ∨ 0 < m.end ∧ t.mode & 3 < for_ends -> ()
+  | from n last t m table ->
+    follow (word_in (from + n) table) (2 * n + 1) t m table
+    try_ways from (n + 1) last t m table
+
+// Where no older way has ended a match, a new one may start. The search for all matches
+// starts one behind a match too, and that may go through the same forks once more.
+let end_or_start :
+  u32 -> u32 -> u32 -> turn -> mut maker -> mut (vec u32) -> u32 / grows :=
+  | _ older open t m table when m.end = 0 ->
+    start open t m table
+    (
+      match (has_end t m, older) with
+        | (false, _) -> 0
+        | (_, 0)     -> empty
+        | _          -> hidden
+    )
+  | ending _ open t m table -> match has_end t m with
+    | false -> 0
+    | true  ->
+      m.time := m.time + 1
+      start (open * (t.mode & for_all)) t m table
+      ending
+
+// Whether a match ends here that no better one is sure to follow. Its path is path 0.
+let has_end : turn -> mut maker -> bool / state :=
+  | t m when (m.end = 0) ∨ 0 < m.sure ∧ t.mode & 3 < for_ends -> false
+  | t _ when (t.mode = for_ends) ∧ 0 < t.class                -> false
+  | _ m -> (
+    put 0 m.end m.paths;
+    true
+  )
+
+let start : u32 -> turn -> mut maker -> mut (vec u32) -> () / grows :=
+  | open t m table when 0 < open ∧ t.after < inside ->
+    vec.truncate 0 m.todo
+    follow m.code.entry (noted 0 (word_in 0 m.paths) t.mode table) t m table
   | _ _ _ _ -> ()
 
-let pass_to : edge -> u32 -> (u32, u32) -> mut machine -> () / alloc, fail oom, state :=
-  | here next sides m when holds here sides -> push next m.todo
-  | _ _ _ _ -> ()
+// Write the head of the next state but for its news, and give these.
+let finish : u32 -> u32 -> u32 -> u32 -> turn -> mut maker -> u32 / state :=
+  | leaders older open news t m ->
+    let ways := vec.len m.next - 1
+    let more := match (ways, older) with
+      | (0, _) -> idle
+      | (_, 0) -> (ways << 11 | began)
+      | _      -> leaders << 11
+    let stays := match news with
+      | 0 -> open
+      | _ -> open * (t.mode & for_all)
+    put 0 (more >> 4 << 4 | least t.after 3 << 8 | stays | t.mode << 4) m.next
+    (news | more & 15)
 
-// The state that next stands for, which is a new one if the table has none like it. A
-// full table starts anew if it may.
-let in_table :
-  u32 -> bool -> ref (vec u32) -> mut table -> u32 / alloc, fail oom, state, diverge :=
-  | width may next t -> (
-    let mark := hashed 0 hash.start next;
-    match place_of width mark next t with
-      | 0     -> (
-        match may ∧ is_full t with
-          | true  -> clear width t
-          | false -> ();
-        let place := vec.len t.rows;
-        vec.grow width (| (_ : u32) -> unknown) t.rows;
-        push (vec.len t.sets) t.rows;
-        push (vec.len next) t.sets;
-        match vec.append (vec.view next) t.sets with
-          | ok _  -> ()
-          | err _ -> fail (oom ());
-        let _ := hash_map.insert itself same mark place t.known;
-        place
+// A path is twice the number of a way of the state before and one more, or else twice the
+// place of a note and of the path up to there.
+let noted : u32 -> u32 -> u32 -> mut (vec u32) -> u32 / grows :=
+  | _ path mode _ when mode < traced -> path
+  | slot path _ table ->
+    push slot table
+    push path table
+    2 * (vec.len table - 2)
+
+// Follow a step and what it leads to, the first way first, up to the steps that take a
+// byte. Step 0xffffffff stands for the last way that waits.
+let follow : u32 -> u32 -> turn -> mut maker -> mut (vec u32) -> () / grows :=
+  | 0xffffffff _ t m table -> (
+    match vec.pop m.todo with
+      | some (n, path) -> follow n path t m table
+      | _              -> ()
+  )
+  | n _ t m table when word_in (3 * n) m.marks = m.time -> follow nowhere 0 t m table
+  | n path t m table ->
+    put (3 * n) m.time m.marks
+    match step_at n (vec.view m.code.steps) with
+      | fork (first, second) ->
+        push (second, path) m.todo
+        follow first path t m table
+      | note (slot, next) when t.mode = traced + for_ends ->
+        follow next (noted slot path t.mode table) t m table
+      | note (_, next) -> follow next path t m table
+      | pass (edge, next) when holds edge t.before t.after -> follow next path t m table
+      | take (set, next)
+        when 0 < word_in (row_of set m.code.width + t.class) m.code.classes ->
+          lead_to next path m
+          follow nowhere 0 t m table
+      | done when t.mode & 3 < for_ends -> (
+        m.end := noted 1 path t.mode table;
       )
-      | place -> place
-  )
+      | done ->
+        m.end := path
+        follow nowhere 0 t m table
+      | _    -> follow nowhere 0 t m table
 
-let is_full : ref table -> bool :=
-  | t when most < vec.len t.rows     -> true
-  | t when 4 * most < vec.len t.sets -> true
-  | _                                -> false
+// A step is a way of the next state once, and the best path to it counts.
+let lead_to : u32 -> u32 -> mut maker -> () / grows :=
+  | n _ m when word_in (3 * n + 1) m.marks = m.time >> 1 -> ()
+  | n path m ->
+    put (3 * n + 1) (m.time >> 1) m.marks
+    m.sure := (m.sure | word_in (3 * n + 2) m.marks)
+    push n    m.next
+    push path m.paths
 
-// The place of the row that has this set, or 0.
-let place_of : u32 -> u64 -> ref (vec u32) -> ref table -> u32 / diverge :=
-  | width mark next t -> match hash_map.get itself same mark t.known with
-    | none -> 0
-    | some found -> (
-      let place := u32 found;
-      match is_like (set_of place width t) next t.sets with
-        | true  -> place
-        | false -> 0
-    )
+// Keep the state that advance has made as an entry. A traced state has a second row with
+// the place of the paths, and hidden in its news says that these tell something.
+let settle : u32 -> u32 -> u32 -> mut maker -> mut (vec u32) -> () / grows :=
+  | here class news m table ->
+    let head := word_in 0 m.next
+    let told := match head >> 4 & 7 with
+      | mode when mode < traced -> news
+      | mode ->
+        put (here + m.code.width + class) (vec.len table) table
+        append (vec.view m.paths) table
+        (news & 11 | telling (mode >> 1 & 1) (vec.view m.paths))
+    put 0 (head | told) m.next
+    let next := match head & 128 | news with
+      | 8 -> dead
+      | _ -> in_table m table
+    put (here + class) next table
 
-let hashed : u32 -> u64 -> ref (vec u32) -> u64 / diverge :=
-  | n so_far xs when n < vec.len xs -> hashed (n + 1) (hash.join (u64 xs[n]) so_far) xs
-  | _ so_far _ -> so_far
-
-let itself : ref u64 -> u64 :=
-  | mark -> u64 mark
-
-let same : ref u64 -> ref u64 -> bool :=
-  | x y -> decide_bool (x = y)
-
-let is_like : u32 -> ref (vec u32) -> ref (vec u32) -> bool / diverge :=
-  | from next sets -> match word_at (from - 1) sets with
-    | size when size = vec.len next -> is_equal 0 from next sets
-    | _                             -> false
-
-let is_equal : u32 -> u32 -> ref (vec u32) -> ref (vec u32) -> bool / diverge :=
-  | n from next sets when n < vec.len next -> (
-    match word_at (from + n) sets with
-      | x when x = next[n] -> is_equal (n + 1) from next sets
-      | _                  -> false
-  )
-  | _ _ _ _ -> true
-
-// The start of the match that ends at one offset and starts first, but not before another
-// one, or nowhere.
-let {pub} start_from :
-  u32 -> u32 -> bytes -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | low end data m -> (
-    let start := begin_back end data m;
-    backward low start end nowhere data m
-  )
-
-// A state of the machine that goes backward starts with what an edge asks for behind it.
-// It adds behind to that, and then it has a bit for each step.
-let {pub} begin_back :
-  u32 -> bytes -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | end data m -> (
-    let after := kind_at end data m.code;
-    match row_entry (m.code.width + 11 + after) m.table with
-      | 0xffffffff -> (
-        nobody after m;
-        put_word 1 1 m.next;
-        started (10 + after) m
-      )
-      | start -> start
-  )
-
-let nobody : u32 -> mut machine -> () / alloc, fail oom, state, diverge :=
-  | after m -> (
-    vec.truncate 0 m.next;
-    push (behind + after) m.next;
-    vec.grow ((vec.len m.code.steps + 31) >> 5) (| (_ : u32) -> 0) m.next
-  )
-
-let backward :
-  u32 -> u32 -> u32 -> u32 -> bytes -> mut machine ->
-    u32 / alloc, fail oom, state, diverge :=
-  | low here at best data m -> (
-    let (here, at, best) := glide_back (vec.view m.code.bytes) (
-      vec.view m.table.rows
-    ) data low here at best;
-    match here with
-      | 0 -> best
-      | _ -> match step_back true here (class_before at data m.code) m with
-        | next when next < matched ∧ low < at -> backward low next (at - 1) best data m
-        | next when next < matched            -> best
-        | next when next < finished ∧ low < at ->
-          backward low (next - matched) (at - 1) at data m
-        | next when next < finished -> at
-        | _                         -> best
-  )
-
-let {pub} class_before : u32 -> bytes -> ref code -> u32 :=
-  | 0 _ c     -> c.width - 1
-  | at data c -> class_of (byte_at (at - 1) data) c
-
-let glide_back :
-  bytes -> slice u32 -> bytes -> u32 -> u32 -> u32 -> u32 ->
-    (u32, u32, u32) / diverge :=
-  | classes rows data low here at best when low < at ∧ at - 1 < slice.len data -> (
-    match entry classes rows here data[at - 1] with
-      | next when next < matched  -> glide_back classes rows data low next (at - 1) best
-      | next when next < finished ->
-        glide_back classes rows data low (next - matched) (at - 1) at
-      | 0x80000000 -> (0,    at, best)
-      | _          -> (here, at, best)
-  )
-  | _ _ _ _ here at best -> (here, at, best)
-
-let {pub} step_back :
-  bool -> u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | may here class m -> match row_entry (here + class) m.table with
-    | 0xffffffff -> (
-      let turns := m.table.turns;
-      let next  := made_back may here class m;
-      match m.table.turns with
-        | now when now = turns -> keep_entry (here + class) next m.table
-        | _                    -> ();
-      next
-    )
-    | next -> next
-
-let made_back :
-  bool -> u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
-  | may here class m -> (
-    let from   := set_of here m.code.width m.table;
-    let before := kind_of class m.code;
-    let sides  := (before, word_at from m.table.sets - behind);
-    nobody before m;
-    tick m;
-    vec.truncate 0 m.todo;
-    members (from + 1) 0 m;
-    let found := back_ways false sides class m;
-    let next  := match is_empty 1 m.next with
-      | true  -> 0
-      | false -> in_table m.code.width may m.next m.table;
-    match (found, next) with
-      | (true, _)  -> next + matched
-      | (false, 0) -> finished
-      | _          -> next
-  )
-
-// Every step in the set of a state is something to do.
-let members : u32 -> u32 -> mut machine -> () / alloc, fail oom, state, diverge :=
-  | from n m when n < vec.len m.code.steps -> (
-    let word := word_at (from + (n >> 5)) m.table.sets;
-    match (word >> (n & 31)) & 1 with
-      | 0 -> ()
-      | _ -> todo_once n m;
-    match word with
-      | 0 -> members from ((n | 31) + 1) m
-      | _ -> members from (n + 1) m
-  )
-  | _ _ _ -> ()
-
-let todo_once : u32 -> mut machine -> () / alloc, fail oom, state :=
-  | n m -> match is_new n m with
-    | true  -> push n m.todo
-    | false -> ()
-
-let is_empty : u32 -> ref (vec u32) -> bool / diverge :=
-  | n xs when n < vec.len xs -> (
-    match xs[n] with
-      | 0 -> is_empty (n + 1) xs
-      | _ -> false
-  )
-  | _ _ -> true
-
-// Follow what leads to the last step to do, up to the steps that take a byte. Those that
-// take this class are the next state. The answer is whether the first step of all is
-// among those that were here.
-let back_ways :
-  bool -> (u32, u32) -> u32 -> mut machine -> bool / alloc, fail oom, state, diverge :=
-  | found sides class m -> match vec.pop m.todo with
-    | none   -> found
-    | some n -> (
-      let from := into_at n m.code;
-      let stop := into_at (n + 1) m.code;
-      sources from stop sides class m;
-      match n with
-        | _ when n = m.code.entry -> back_ways true  sides class m
-        | _                       -> back_ways found sides class m
-    )
-
-let sources :
-  u32 -> u32 -> (u32, u32) -> u32 -> mut machine ->
-    () / alloc, fail oom, state, diverge :=
-  | n stop sides class m when n < stop -> (
-    let source := into_at n m.code;
-    match step_at source m.code with
-      | take (bytes, _) -> (
-        match accepts bytes class m.code with
-          | true  -> put_bit source m.next
-          | false -> ()
-      )
-      | pass (here, _)  -> (
-        match holds here sides with
-          | true  -> todo_once source m
-          | false -> ()
-      )
-      | probe _ -> ()
-      | _       -> todo_once source m;
-    sources (n + 1) stop sides class m
-  )
-  | _ _ _ _ _ -> ()
-
-let put_bit : u32 -> mut (vec u32) -> () / state :=
-  | n xs -> (
-    let one : u32 := 1;
-    let place := 1 + (n >> 5);
-    put_word place (word_at place xs | (one << (n & 31))) xs
-  )
-
-// Whether a state of the machine that goes backward has a step.
-let {pub} has_step : u32 -> u32 -> ref machine -> bool :=
-  | here n m -> (
-    let from := set_of here m.code.width m.table;
-    match (word_at (from + 1 + (n >> 5)) m.table.sets >> (n & 31)) & 1 with
-      | 0 -> false
-      | _ -> true
-  )
-
-// Forget the states of a table that has grown too far while it had to keep them.
-let {pub} settle : mut machine -> () / alloc, fail oom, state, diverge :=
-  | m -> match is_full m.table with
-    | true  -> clear m.code.width m.table
-    | false -> ()
+// A path tells nothing if its way has the same number as before and has passed no note.
+// Whoever asks for each end reads path 0 at the last one alone, so there it does not
+// count.
+let telling : u32 -> slice u32 -> u32 / diverge :=
+  | n paths when slice.len paths ≤ n      -> 0
+  | n paths when word n paths = 2 * n + 1 -> telling (n + 1) paths
+  | _ _ -> hidden

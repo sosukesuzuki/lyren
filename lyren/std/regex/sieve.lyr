@@ -1,0 +1,147 @@
+// env.std.regex.sieve: go over the bytes at which no match can start, see design.md.
+//
+// Every match has a window: some bytes in a row, each of which is one of a set. The
+// machine starts only where a window can be. The first sieve asks whether the bits that
+// all bytes of a set share stand at three places, for many windows at once. The second
+// one asks for all sets as they are, and shifts a bit for each window that is closed.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+  text.(bytes),
+)
+let env.std.(
+  regex.code.(nowhere, put, word_in),
+  regex.table.(
+    allowed_at, at_end, blurred, credit_at, ends_at, plain, plan_at, probes_at,
+    reach_at, rest_at, shifted, sifted, size_at, starts_at, window_at
+  ),
+  regex.tree.(greatest, least),
+)
+
+// Where the machine has to start under a plan, or nowhere, and the offset that it has to
+// pass, or blurred if a match is there already. A window that starts at stop has the end
+// of the text as its last byte.
+let {pub} skipped : u32 -> u32 -> bytes -> slice u32 -> (u32, u32) / diverge :=
+  | plan at data table when plain < plan ∧ starts_at ≤ slice.len table -> (
+    let n : u32 := window_at;
+    let k : u32 := probes_at;
+    let words := table[n..n + 256];
+    let size  := table[size_at];
+    let stop  := slice.len data + 1 - least size (slice.len data + 1 - at);
+    let found := match plan with
+      | _ when plan = sifted  -> probed at stop data table[k..k + 9]
+      | _ when plan = shifted -> opened at (least 27 (size - 1)) data words
+      | _                     -> stop;
+    let low := found - least (found - at) table[reach_at];
+    match table[ends_at] with
+      | ends when stop ≤ found ∧ (ends & 1 = 0) -> (nowhere, 0)
+      | _ when stop ≤ found -> (fenced low found data words, nowhere)
+      | 2 when is_open size found data words -> (found, blurred)
+      | _                                    -> (fenced low found data words, found)
+  )
+  | _ at _ _ -> (at, nowhere)
+
+// The first offset from which all bytes up to another one can stand in front of a window.
+let fenced : u32 -> u32 -> bytes -> slice u32 256 -> u32 / diverge :=
+  | low at data words when low < at ∧ 0x7fffffff < word_of (at - 1) data words ->
+    fenced low (at - 1) data words
+  | _ at _ _ -> at
+
+// Whether the bytes from an offset on can stand at the first n places of a window.
+let is_open : u32 -> u32 -> bytes -> slice u32 256 -> bool :=
+  | 0 _ _ _ -> true
+  | n at data words when word_of (at + n - 1) data words >> (n - 1 & 31) & 1 = 0 ->
+    is_open (n - 1) at data words
+  | _ _ _ _ -> false
+
+let word_of : u32 -> bytes -> slice u32 256 -> u32 :=
+  | at data words when at < slice.len data -> words[u32 data[at]]
+  | _ _ _ -> 0
+
+// The first window from an offset up to a stop for which all probes hold, or the stop.
+let probed : u32 -> u32 -> bytes -> slice u32 9 -> u32 / diverge :=
+  | at stop data p ->
+    let (xs, ys, zs) := (lane p[0] stop data, lane p[3] stop data, lane p[6] stop data)
+    sift at xs ys zs p[1] p[2] p[4] p[5] p[7] p[8]
+
+// The bytes that stand at a place in the windows in front of an offset.
+let lane : u32 -> u32 -> bytes -> bytes :=
+  | from stop data -> match from + stop with
+    | to when from ≤ to ∧ to ≤ slice.len data -> data[from..to]
+    | _                                       -> data[0..0]
+
+// The pass sift of Coda makes this loop ask for 32 offsets a turn.
+let sift :
+  u32 -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 / diverge :=
+  | at xs ys zs a x b y c z
+    when at < slice.len xs ∧ at < slice.len ys ∧ at < slice.len zs -> (
+      match u32 xs[at] & a ^ x | u32 ys[at] & b ^ y | u32 zs[at] & c ^ z with
+        | 0 -> at
+        | _ -> sift (at + 1) xs ys zs a x b y c z
+    )
+  | at _ _ _ _ _ _ _ _ _ -> at
+
+// The first window from an offset on that is still open at a last place, or where the
+// first one starts that has no byte there.
+let opened : u32 -> u32 -> bytes -> slice u32 256 -> u32 / diverge :=
+  | at last data words ->
+    let one : u32 := 1
+    let stop := shift at nowhere (one << (last & 31)) data words
+    greatest (at + last) stop - last
+
+// The offset at which the bit for the last place is 0. It stays so for three more bytes
+// if the window is there, so most turns can take four.
+let shift : u32 -> u32 -> u32 -> bytes -> slice u32 256 -> u32 / diverge :=
+  | at closed last data words when at < slice.len data -> (
+    let (at, closed) := by_four at closed (15 * last) data words;
+    match 2 * closed | word_of at data words with
+      | now when now & last = 0 -> at
+      | now -> shift (at + 1) now last data words
+  )
+  | at _ _ _ _ -> at
+
+let by_four : u32 -> u32 -> u32 -> bytes -> slice u32 256 -> (u32, u32) / diverge :=
+  | at closed lasts data words when at < 0x7ffffff0 ∧ at + 4 < slice.len data -> (
+    let b    := data[at..at + 4];
+    let near := 2 * words[u32 b[0]] | words[u32 b[1]];
+    let far  := 2 * words[u32 b[2]] | words[u32 b[3]];
+    match closed << 4 | (near << 2 | far) with
+      | now when now & lasts = lasts -> by_four (at + 4) now lasts data words
+      | _                            -> (at, closed)
+  )
+  | at closed _ _ _ -> (at, closed)
+
+// Keep count of a search that has skipped some bytes and read others, and has a price. A
+// sieve earns what it skips and pays for each start of the machine. If it cannot, the
+// plan below takes over. The machine alone goes on for longer each time, and the bytes
+// that it reads are taken from that rest.
+let {pub} paid : u32 -> u32 -> u32 -> mut (vec u32) -> () / state :=
+  | skipped read price table ->
+    let credit := word_in credit_at table
+    let cost   := price + (read >> 1)
+    put allowed_at (greatest read (word_in allowed_at table) - read) table
+    match word_in plan_at table with
+      | plan when plan = plain  -> put credit_at (credit - least credit read) table
+      | plan when plan = at_end -> ()
+      | _ when cost ≤ credit + skipped ->
+        put credit_at (least most_credit (credit + skipped - cost)) table
+      | plan when plan = shifted -> rest read table
+      | _                        -> take_up shifted table
+
+let most_credit : u32 := 8192
+
+let {pub} take_up : u32 -> mut (vec u32) -> () / state :=
+  | plan table ->
+    put plan_at plan table
+    put credit_at most_credit table
+
+let {pub} rest : u32 -> mut (vec u32) -> () / state :=
+  | read table ->
+    let long := least 0x1000000 (word_in rest_at table) * 8
+    put plan_at plain table
+    put rest_at long  table
+    put credit_at (long + read) table

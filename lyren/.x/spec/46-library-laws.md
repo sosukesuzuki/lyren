@@ -432,7 +432,7 @@ group 0 (groups_of h t x) = h
 captured t x = the text of each group from 1 to count x for first t x, "" for one that is none
 ```
 
-An offset at which no character starts counts as the next one that does. Where two ways
+No match starts within a character, so `next` goes on at the next one. Where two ways
 lead to a match at the same place the first one wins, which `here` of `a|b` says. Go
 [finds the same](../../std/regex/README.md#how-it-is-tested).
 

@@ -6,6 +6,7 @@ against generated packages and checks cache reuse and failure behavior.
 The [library probe](std/README.md) times programs that use `lyren/std`.
 The [JSON Lines probe](json_lines.md) reads a stream of usage records and sums
 two counters with the scanner, JSON reader and JSON Pointer lookup.
+[Regular expressions](regex/README.md) has 62 uses of them, beside Rust, Node and Go.
 [Are We Fast Yet](awfy/README.md) compares compilers by the same 12 programs in each language.
 What each [newer pass](optimizer.md) of the optimizer brings has two pages, of which
 [passes.md](passes.md) has the latest, and so have

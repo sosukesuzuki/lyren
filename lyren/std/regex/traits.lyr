@@ -1,0 +1,62 @@
+// env.std.regex.traits: what the engine that goes back wants to know of a tree, see
+// design.md.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut, ref),
+  num.(u32),
+)
+let env.std.(
+  regex.code.(put),
+  regex.flow,
+  regex.tree.(ahead, both, letters, looks, node, nothing, recalls, repeat, tree, tried),
+)
+
+// 1 if a way can come to a step again without a byte, and 2 more if one takes what a
+// group has found.
+let {pub} traits : ref tree -> u32 / diverge :=
+  | t -> traits_from 0 0 t
+
+let traits_from : u32 -> u32 -> ref tree -> u32 / diverge :=
+  | n found t when n < vec.len t.nodes ->
+    let more := match t.nodes[n] with
+      | repeat (a, _, 0xffffffff, _) -> (
+        match flow.can_be_empty a t with
+          | true  -> 1
+          | false -> 0
+      )
+      | tried (recalls _) -> 2
+      | _                 -> 0
+    traits_from (n + 1) (found | more) t
+  | _ found _ -> found
+
+// A look ahead only asks whether its body has a way. Where that repeats one character in
+// front of one other, as `(?=.*\d)`, the shortest way will do and costs no more. This
+// goes through the nodes from n on.
+let {pub} hasten : u32 -> mut (vec node) -> () / state, diverge :=
+  | n nodes when n < vec.len nodes ->
+    match node_in n nodes with
+      | tried (looks (ahead, _, body)) -> take_less body nodes
+      | _                              -> ()
+    hasten (n + 1) nodes
+  | _ _ -> ()
+
+let node_in : u32 -> ref (vec node) -> node :=
+  | n nodes when n < vec.len nodes -> nodes[n]
+  | _ _ -> nothing
+
+let take_less : u32 -> mut (vec node) -> () / state :=
+  | n nodes -> match node_in n nodes with
+    | both (a, b) when is_letter b nodes -> (
+      match node_in a nodes with
+        | repeat (c, from, to, _) when is_letter c nodes ->
+          put a (repeat (c, from, to, false)) nodes
+        | _                                              -> ()
+    )
+    | _                                  -> ()
+
+let is_letter : u32 -> ref (vec node) -> bool :=
+  | n nodes -> match node_in n nodes with
+    | letters _ -> true
+    | _         -> false

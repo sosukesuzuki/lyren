@@ -1,0 +1,96 @@
+// Write a text that a grammar gives, the same one each time, see README.md:
+//
+//     draw RULE COUNT [END] < grammar.tsv
+//
+// A line of the grammar has the name of a rule and its choices, with a tab in front of
+// each one. <name> in a choice stands for one of that rule. END comes behind each of the
+// COUNT pieces.
+let env.core.(
+  arith.(rem),
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.timing.(text_of, word)
+let env.std.(
+  host.(exit, failure, gather_input, success, write_output),
+  num.u32, text, text.builder,
+  text.builder.(builder),
+)
+
+let r := arena 1000000000
+
+let main :=
+  | () -> (
+    let (rule, count, end) := (word 0, word 1, word 2);
+    let data := mut (vec.empty_in r ());
+    let page := mut (builder.empty_in r);
+    let _    := gather_input data;
+    let form := "<${rule}>${end}";
+    let all  := "\n${text_of (vec.view data)}";
+    match u32.parse (string.view count) with
+      | err _ -> failure 2
+      | ok n  -> (
+        pieces n 1 (string.view form) (string.view all) page;
+        match write_output (str.bytes (builder.view page)) with
+          | ok _  -> success
+          | err _ -> failure 1
+      )
+  )
+
+let pieces :
+  u32 -> u32 -> str -> str -> mut builder ->
+    () / alloc, fail oom, fail string, state, diverge :=
+  | 0 _ _ _ _ -> ()
+  | n seed form grammar page ->
+    pieces (n - 1) (written seed form grammar page) form grammar page
+
+// Add a choice with what its names stand for, and give the number behind the last draw.
+let written :
+  u32 -> str -> str -> mut builder ->
+    u32 / alloc, fail oom, fail string, state, diverge :=
+  | seed form grammar page -> (
+    let (plain, tail) := apart "<" form;
+    let (name, rest) := apart ">" tail;
+    builder.add plain page;
+    match name with
+      | "" -> seed
+      | _  -> (
+        let next  := seed * 1664525 + 1013904223;
+        let after := written next (choice (next >> 12) name grammar) grammar page;
+        written after rest grammar page
+      )
+  )
+
+let choice : u32 -> str -> str -> str / fail string, diverge :=
+  | n name grammar -> (
+    let head := "\n${name}\t";
+    match text.find (string.view head) grammar with
+      | none    -> fail "no rule has the name ${name}"
+      | some at -> (
+        let (line, _) := apart "\n" (behind (at + 1) grammar);
+        match text.count "\t" line with
+          | size when 0 < size -> cell (1 + rem n size) line
+          | _                  -> ""
+      )
+  )
+
+let cell : u32 -> str -> str / diverge :=
+  | n line -> match apart "\t" line with
+    | (first, _) when n = 0 -> first
+    | (_, rest)             -> cell (n - 1) rest
+
+let behind : u32 -> str -> str :=
+  | at whole -> match str.slice at (str.len whole) whole with
+    | ok rest -> rest
+    | err _   -> ""
+
+let apart : str -> str -> (str, str) :=
+  | sign whole -> match text.cut sign whole with
+    | some parts -> parts
+    | none       -> (whole, "")

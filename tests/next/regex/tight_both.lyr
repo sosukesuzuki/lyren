@@ -1,0 +1,20 @@
+// An expression still answers after another one could not be made of it.
+let env.core.(
+  effect.(attempt),
+  failure.(oom),
+  mem.(arena, mut),
+  result.(err, ok),
+)
+let env.std.(io.(println), regex, regex.together)
+
+let r     := arena 4000000
+
+let small := arena 20000
+
+let main :=
+  | () ->
+    let x := mut (regex.parse_in small "(?:a|b)*a(?:a|b){12}")
+    match with (attempt oom) (together.other_than_in r x) with
+      | ok _  -> println "made"
+      | err _ -> println "refused"
+    println "${regex.occurs "a" x} ${regex.occurs "abbbbbbbbbbbb" x}"

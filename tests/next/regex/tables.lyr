@@ -3,8 +3,8 @@
 // numbers of the walks start anew.
 let env.core.(
   arith.(rem),
-  array.(slice),
-  bool.(true),
+  array.(slice, vec),
+  bool.(bool, false, true),
   effect.(diverge, fail, log, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
@@ -16,11 +16,11 @@ let env.std.(
   io.(println),
   regex,
   regex.(hit, regex),
-  regex.flow, regex.states,
-  regex.states.(machine),
-  regex.syntax, regex.tree, text.builder,
+  regex.code.(word_in),
+  regex.states.(maker,    most_words),
+  regex.table.(starts_at, unknown),
+  text.builder,
   text.builder.(builder),
-  vec,
 )
 
 let r := arena 400000000
@@ -28,28 +28,46 @@ let r := arena 400000000
 let main :=
   | () -> (
     let page := mut (builder.empty_in r);
-    letters 60000 7 page;
+    letters 200000 7 page;
     let text := builder.view page;
-    let x    := mut (regex.parse_in r "a[ab]{13}c");
+    let x    := mut (regex.parse_in r "a[ab]{15}c|z");
     let all  := regex.fold (| (n : u32) (_ : hit) -> n + 1) 0 text x;
     println "${all} matches, and by hand ${by_hand 0 0 text}";
-    println "tables ${tables x}";
-    let y := mut (regex.parse_in r "(?:(a)|b|c)*?(c)([ab]{15})a[abc]*");
+    println (one_by_one (regex.first text x) 0 0 0 text x);
+    let y := mut (regex.parse_in r "(?:(c)|[ab])*a([abc]{15})(c)");
     match regex.first text y with
       | none     -> println "nothing"
       | some hit -> (
+        let _      := regex.occurs "c" y;
+        let before := has_start y;
         let places := regex.groups_of hit text y;
         println "${at 0 places} ${at 1 places} ${at 2 places} ${at 3 places}";
-        println "tables ${tables y}"
+        println "start ${before}, then ${has_start y}, small ${is_small y}"
       );
     clock 4294967290;
     clock 4294967295
   )
 
-// How many tables an expression has had.
-let tables : ref regex -> u32 :=
-  | x when 0 < vec.len x.inside -> x.inside[0].machine.table.turns
-  | _                           -> 0
+// Ask for each match, and count how often the table has become shorter meanwhile.
+let one_by_one :
+  option hit -> u32 -> u32 -> u32 -> str -> mut regex ->
+    string / alloc, fail oom, state, diverge :=
+  | none n _ anew _ _ -> "${n} one by one, anew ${anew}"
+  | (some found) n size anew text x ->
+    let next := regex.after found text x
+    match vec.len x.table with
+      | now when now < size -> one_by_one next (n + 1) now (anew + 1) text x
+      | now                 -> one_by_one next (n + 1) now anew text x
+
+// Whether the table has the state with which a search of a text starts. A trace takes it
+// away only by filling the table.
+let has_start : ref regex -> bool :=
+  | x -> word_in starts_at x.table < unknown
+
+// The state that fills a table still goes in.
+let is_small : ref regex -> bool :=
+  | x when vec.len x.table < most_words + 1000 -> true
+  | _                                          -> false
 
 let letters : u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
   | 0 _ _ -> ()
@@ -62,15 +80,15 @@ let letters : u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diverge 
     letters (n - 1) (seed * 1664525 + 1013904223) page
   )
 
-// How often a c comes fourteen letters behind an a with no other c between them. No two of
+// How often a c comes sixteen letters behind an a with no other c between them. No two of
 // these overlap, since each one ends with the only c in it.
 let by_hand : u32 -> u32 -> str -> u32 / diverge :=
   | from so_far text -> match next_c from text with
     | none    -> so_far
     | some at -> (
       let more := match at - from with
-        | room when 13 < room -> (
-          match str.get (at - 14) text with
+        | room when 15 < room -> (
+          match str.get (at - 16) text with
             | some 0x61 -> so_far + 1
             | _         -> so_far
         )
@@ -85,28 +103,38 @@ let next_c : u32 -> str -> option u32 / diverge :=
     | some _    -> next_c (at + 1) text
 
 let at : u32 -> slice u32 -> string :=
-  | n places -> match regex.group n places with
-    | some (from := from, to := to) -> "${from}-${to}"
-    | none -> "none"
+  | n places -> told (regex.group n places)
 
-// A machine whose next walk has this number and which has been in every step with number 1
-// before. A number that came again would find those marks.
+let told : option hit -> string :=
+  | some (from := from, to := to) -> "${from}-${to}"
+  | none -> "none"
+
+// A machine whose next walk has this number and which has been in every step with its
+// first one before. A number that came again would find those marks.
 let clock : u32 -> () / alloc, fail oom, fail regex.problem, log, state, diverge :=
   | time -> (
-    let t := syntax.read r tree.regular "(?:a|b)*c";
-    let c := flow.compile r t;
-    let m := mut (states.machine_in r c);
-    mark 0 m;
-    m.time := time;
-    let first := states.end_from   true 0 (str.bytes "abxabc")  m;
-    let then  := states.end_from   true 0 (str.bytes "bbaaxcd") m;
-    let last  := states.start_from 0    6 (str.bytes "abxabc")  m;
-    println "${first} ${then} ${last}, now ${m.time}"
+    let x := mut (regex.parse_in r "(?:a|b)*c");
+    wind time x;
+    let first := told (regex.first "abxabc"  x);
+    let then  := told (regex.first "bbaaxcd" x);
+    println "${first} ${then}, now ${time_of x}"
   )
 
-let mark : u32 -> mut machine -> () / state, diverge :=
-  | n m when n < vec.len m.marks -> (
-    m.marks[n] := 1;
-    mark (n + 1) m
-  )
+let wind : u32 -> mut regex -> () / state, diverge :=
+  | time x when 0 < vec.len x.inside -> mark 0 time x.inside[0].maker
   | _ _ -> ()
+
+// The third word of a step is no mark.
+let mark : u32 -> u32 -> mut maker -> () / state, diverge :=
+  | n time m when rem n 3 = 2 -> mark (n + 1) time m
+  | n time m when n < vec.len m.marks -> (
+    m.marks[n] := 2 - rem n 3;
+    mark (n + 1) time m
+  )
+  | _ time m -> (
+    m.time := time;
+  )
+
+let time_of : ref regex -> u32 :=
+  | x when 0 < vec.len x.inside -> x.inside[0].maker.time
+  | _                           -> 0

@@ -1,0 +1,246 @@
+// env.std.regex.program: the steps as words, for the engine that goes back, see
+// design.md.
+//
+// A program starts with the classes of its code. Then come four words for each step: what
+// it does, two operands, and a bit for each class with which a way through it can go on.
+// Classes that are 32 apart share a bit. A step goes by the place of its words. Unless
+// the program would get too long, its moves stand behind them, two words for each class.
+// At last come the place of the step that ends a match, and 256 words that say with which
+// bytes one can start.
+let env.core.(
+  arith.(div, rem),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut, ref),
+  num.(u32),
+)
+let env.std.(
+  regex.code.(
+    append, code, fill, fork, holds, inside, kind_of, note, nowhere, pass, probe, put,
+    row_of, step, step_at, take, word, word_in
+  ),
+  regex.tree.(
+    ahead, behind, edge, greatest, grows, least, looks, no_way, push, recalls
+  ),
+)
+
+// What a step does is in the low four bits of its first word, and a number above them:
+//
+//   0  end a match or the body of a look
+//   1  take a byte of the set whose row is the first operand
+//   2  go two ways. The number is that of the fork, from 0 on
+//   3  keep the offset in the slot that is the first operand
+//   4  pass an edge. The first operand has a bit for each pair of kinds where it holds
+//   5  take what a group has found, and with the number 1 in both cases
+//   6  as 2, but for a fork to which a way can come again without a byte
+//   8  look ahead, 9 look back, 10 and 11 the same for no match. The number has fourteen
+//      bits for the most bytes of the body, and above them the fewest
+//  12  to 15 as 8 to 11, for a short body that only takes one byte after another
+//
+// The second operand is the step behind. The answer is how many forks there are.
+let {pub} write : u32 -> ref code -> mut (vec u32) -> u32 / grows :=
+  | forks_do c program ->
+    append (vec.view c.classes) program
+    let forks := write_steps 0 0 forks_do c program
+    let end   := vec.len program
+    push (place_of 0 c) program
+    fill 256 0 program
+    let _ := turned (place_of 0 c) 0 6 end c program
+    open_bytes 0 end c program
+    write_moves (place_of 0 c) 0 end c program
+    forks
+
+let {pub} place_of : u32 -> ref code -> u32 :=
+  | n c -> vec.len c.classes + (4 + moves_of c) * n
+
+// How many words the moves of a step have.
+let {pub} moves_of : ref code -> u32 :=
+  | c when vec.len c.steps * c.width < 2048 -> 2 * c.width
+  | _                                       -> 0
+
+// The step behind the edges from one on, if the words of the bytes know where these hold.
+let {pub} behind_edges : u32 -> ref code -> u32 / diverge :=
+  | n c -> match step_at n (vec.view c.steps) with
+    | pass (_, next) when c.width ≤ 32 -> behind_edges next c
+    | _                                -> n
+
+// Stands for that many bytes or more.
+let {pub} any_length : u32 := 0x3fff
+
+// For now the last word of a step says how many bytes a way through it takes, as a look
+// does.
+let write_steps : u32 -> u32 -> u32 -> ref code -> mut (vec u32) -> u32 / grows :=
+  | n forks forks_do c program when n < vec.len c.steps ->
+    let (does, first, next) := words_of c.steps[n] (forks_do + 16 * forks) c program
+    let second := place_of next c
+    let (fewest, most) := lengths (does & 15) first second program
+    let all := [
+      does,
+      first,
+      second,
+      least fewest any_length << 14 | least most any_length
+    ]
+    append all[0..4] program
+    fill (moves_of c) 0 program
+    write_steps (n + 1) (forks + is_fork does) forks_do c program
+  | _ forks _ _ _ -> forks
+
+let is_fork : u32 -> u32 :=
+  | does when does & 11 = 2 -> 1
+  | _                       -> 0
+
+let lengths : u32 -> u32 -> u32 -> ref (vec u32) -> (u32, u32) :=
+  | does first second program ->
+    let (fewest, most) := lengths_at second program
+    match does with
+      | 0 -> (0, 0)
+      | 1 -> (fewest + 1, most + 1)
+      | 5 -> (fewest, any_length)
+      | _ when is_fork does = 1 ->
+        let (one, other) := lengths_at first program
+        (least one fewest, greatest other most)
+      | _                       -> (fewest, most)
+
+// A step that is not there yet is the body of a loop.
+let lengths_at : u32 -> ref (vec u32) -> (u32, u32) :=
+  | step program ->
+    let both := word (step + 3) (vec.view program)
+    (both >> 14 & any_length, both & any_length)
+
+let words_of : step -> u32 -> ref code -> ref (vec u32) -> (u32, u32, u32) / diverge :=
+  | s as_fork c program -> match s with
+    | take (set, next)  -> (1, row_of set c.width, next)
+    | fork (one, other) -> (as_fork, place_of one c, other)
+    | note (slot, next) -> (3, slot, next)
+    | pass (edge, next) -> (4, pairs_of 25 0 edge, next)
+    | probe (recalls (group, any_case), next)  -> (
+      5 + 16 * bit any_case,
+      2 * group,
+      next
+    )
+    | probe (looks (side, wanted, body), next) ->
+      let back := match side with
+        | ahead  -> 8
+        | behind -> 9 + 16 * word_in (place_of body c + 3) program
+      let does := match wanted with
+        | no_way -> back + 2
+        | _      -> back
+      (does + 4 * bit (only_takes 64 body (vec.view c.steps)), place_of body c, next)
+    | _                                        -> (0, 0, 0)
+
+let only_takes : u32 -> u32 -> slice step -> bool :=
+  | 0 _ _ -> false
+  | left n steps -> match step_at n steps with
+    | take (_, next) -> only_takes (left - 1) next steps
+    | _              -> n < 1
+
+// Bit 5 * before + after, for the n lowest ones behind some others.
+let pairs_of : u32 -> u32 -> edge -> u32 :=
+  | 0 bits _    -> bits
+  | n bits edge ->
+    let here := holds edge (div (n - 1) 5) (rem (n - 1) 5)
+    pairs_of (n - 1) (2 * bits + bit here) edge
+
+let bit : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+// The word of a byte gets its kind, and bit 3 + k if a match can start with it behind a
+// byte of kind k, from one on. The last turns, for kind 5, leave the classes of the
+// steps.
+let open_bytes : u32 -> u32 -> ref code -> mut (vec u32) -> () / state, diverge :=
+  | 6 _ _ _ -> ()
+  | kind end c program ->
+    widen end c program
+    let _ := turned (place_of 0 c) 0 kind end c program
+    mark_bytes 0 kind (word_in (place_of c.entry c + 3) program) end c program
+    open_bytes (kind + 1) end c program
+
+// Hand the classes on until none is new. A loop within a loop takes one more turn.
+let widen : u32 -> ref code -> mut (vec u32) -> () / state, diverge :=
+  | end c program -> match turned (place_of 0 c) 0 5 end c program with
+    | 0 -> ()
+    | _ -> widen end c program
+
+// Find the classes of the steps from n on, and give those that have changed. Only the
+// turn for kind 6, which is the first, asks the sets, and only one for a kind below 5 the
+// edges. So the many others are cheap.
+let turned :
+  u32 -> u32 -> u32 -> u32 -> ref code -> mut (vec u32) -> u32 / state, diverge :=
+  | n news kind end c program when n < end ->
+    let now := classes_of n kind c.width (vec.view program)
+    let new := now ^ word_in (n + 3) program
+    put (n + 3) now program
+    turned (n + 4 + moves_of c) (news | new) kind end c program
+  | _ news _ _ _ _ -> news
+
+let mark_bytes :
+  u32 -> u32 -> u32 -> u32 -> ref code -> mut (vec u32) -> () / state, diverge :=
+  | byte before classes end c program when byte < 256 ∧ before < 5 ->
+    let class := word_in byte c.classes
+    let kind  := kind_of class (vec.view c.classes)
+    let opens := classes >> (class & 31) & bit (kind < inside)
+    put (end + 1 + byte) (
+      word_in (end + 1 + byte) program | kind | opens << (3 + before)
+    ) program
+    mark_bytes (byte + 1) before classes end c program
+  | _ _ _ _ _ _ -> ()
+
+let classes_of : u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | n kind width program ->
+    let first := word (n + 1) program
+    let next  := word (word (n + 2) program + 3) program
+    match word n program & 15 with
+      | 1 when kind = 6 -> among width 0 first 0 2 program
+      | 1               -> word (n + 3) program
+      | _ when kind = 6 -> 0
+      | 0               -> nowhere
+      | 4 when kind < 5 -> next & among width 0 256 0 (first >> (5 * kind & 31)) program
+      | 5               -> nowhere
+      | 8               -> next & word (first + 3) program
+      | 12              -> next & word (first + 3) program
+      | does when is_fork does = 1 -> (next | word (first + 3) program)
+      | _                          -> next
+
+// The classes below a width whose words in a row name one of some bits.
+let among : u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | width class row found bits program when class < width ->
+    let has := bits >> (word (row + class) program & 31) & 1
+    among width (class + 1) row (found | has << (class & 31)) bits program
+  | _ _ _ found _ _ -> found
+
+let {pub} is_closed : u32 -> u32 -> slice u32 -> bool :=
+  | n class program -> word (n + 3) program >> (class & 31) & 1 < 1
+
+// The highest bit of a word tells a way that waits from a slot, and a move that takes no
+// byte from one that does.
+let {pub} way : u32 := 0x80000000
+
+let write_moves :
+  u32 -> u32 -> u32 -> ref code -> mut (vec u32) -> () / state, diverge :=
+  | n _ end _ _ when end ≤ n -> ()
+  | n class end c program when 2 * class < moves_of c ->
+    let (to, other) := move 16 n 0 class (vec.view program)
+    put (n + 4 + 2 * class) to    program
+    put (n + 5 + 2 * class) other program
+    write_moves n (class + 1) end c program
+  | n _ end c program -> write_moves (n + 4 + moves_of c) 0 end c program
+
+// A move is all that some steps do with a byte of a class: the step behind that byte, or
+// 0 if they do not take it, or the one at which they need more than the byte to go on.
+// Beside that it has one way that waits, or 0.
+let move : u32 -> u32 -> u32 -> u32 -> slice u32 -> (u32, u32) :=
+  | 0 n other _ _ -> (way + n, other)
+  | left n other class program ->
+    let first  := word (n + 1) program
+    let second := word (n + 2) program
+    match word n program & 15 with
+      | 1 -> (second * word (first + class) program, other)
+      | 2 when is_closed first class program  ->
+        move (left - 1) second other class program
+      | 2 when is_closed second class program ->
+        move (left - 1) first other class program
+      | 2 when other = 0 -> move (left - 1) first (way + second) class program
+      | _ when is_closed n class program -> (0, other)
+      | _                                -> (way + n, other)

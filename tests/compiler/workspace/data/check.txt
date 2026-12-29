@@ -40,6 +40,7 @@ std#ptr_pool	test	//std/ptr:pool_spec
 std#random	test	//std/random:spec
 std#regex	test	//std/regex:spec
 std#regex_forms	test	//std/regex:forms_spec
+std#regex_uses	test	//std/regex:uses_spec
 std#regex_ways	test	//std/regex:ways_spec
 std#regex_wrong	test	//std/regex:wrong_spec
 std#scan	test	//std/text:scan_spec

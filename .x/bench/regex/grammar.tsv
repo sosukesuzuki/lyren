@@ -1,0 +1,58 @@
+access	<host> - <user> [<day>/<month>/2026:<clock> +0000] "<method> <path> HTTP/1.1" <status> <number> "<referrer>" "<agent>"
+events	time=<instant> level=<level> service=<label> <details> msg="<sentence>"
+few_events	<events>
+details	status=<status> took=<number>ms path=<path>	peer=<host> status=<status> took=<number>ms	user=<address> attempt=<digit>	request=<uuid> bytes=<number>	queue=<word> waiting=<number>
+records	{"id":"<uuid>","name":"<name> <name>","email":"<address>","score":<decimal>,"tags":["<word>","<word>"],"active":<truth>,"note":"<note>"}
+note	<sentence>	<sentence>, <sentence>	<word> \"<sentence>\"\n	<sentence>
+table	<number>,<name> <name>, <word>,<decimal>,<number> , <label>,2026-<mm>-<day>	<number>, <name>, <sentence>, <decimal>, <number><digit><digit><digit>, <word>, 2025-<mm>-<day>
+addresses	<address>	<address>	<address>	<address>	<word>.<word>.<top>	<word>@<word>..<top>
+identifiers	<uuid>	<uuid>	<uuid>	<uuid>	<four><four>-<four>-<four>-<four>	<label>
+versions	<version>	<version>	<version>	<version>-<stage>.<small>	<version>-<stage>+build.<number>	v<version>
+labels	<label>	<label>	<label>	<label>-<four><hex>	<name>-<word>	<word>_<word>
+hosts	<host>	<host>	<host>	<host>	<octet>.<octet>.<octet>	<octet>.<octet>.3<digit><digit>.<octet>
+instants	<instant>	<instant>	<instant>	2026-<mm>-<day>T<clock>+09:00	2026-<mm>-<day> <clock>	<day>/<mm>/2026
+paths	<path>
+urls	<url>
+passwords	<name><number>!	<word><name><small>	<word><word>	<word>-<word>-<name>-<small>	<name>	<four><four><name>
+dna	<ten><ten><ten><ten><ten><ten>
+capitals	AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+equation	x=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+blanks	                                                                                                   x
+address	<word>@<domain>	<word>.<word>@<domain>	<word><small>+<word>@mail.<domain>
+url	https://<domain><path>	https://www.<domain><path>?<word>=<number>&<word>=<word>	http://<domain>:8080<path>#<word>
+domain	<word>.<top>	<word>-<word>.<top>
+top	example	test	invalid
+path	/api/v<digit>/<word>/<number>	/api/v1/<word>/<uuid>	/static/<word>/<word>-<four>.<ending>	/<word>/<word>/index.html	/assets/<word>.<ending>	/<word>
+ending	png	jpg	js	css	svg	json	woff2	js
+referrer	-	<url>
+agent	Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/1<digit><digit>.0.0.0 Safari/537.36	Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/1<digit>.<digit> Safari/605.1.15	Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:1<digit><digit>.0) Gecko/20100101 Firefox/1<digit><digit>.0	Mozilla/5.0 (iPhone; CPU iPhone OS 1<digit>_<digit> like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148	curl/<version>	Mozilla/5.0 (compatible; <name>bot/2.1; +https://<domain>/about)
+user	-	-	-	<word>
+method	GET	GET	GET	GET	POST	PUT	DELETE
+status	200	200	200	200	200	200	201	204	301	304	404	500
+level	INFO	INFO	INFO	INFO	INFO	INFO	INFO	DEBUG	DEBUG	DEBUG	DEBUG	WARN	WARN	ERROR
+instant	2026-<mm>-<day>T<clock>Z	2026-<mm>-<day>T<clock>.<digit><digit><digit>Z
+clock	0<digit>:<sixty>:<sixty>	1<digit>:<sixty>:<sixty>
+sixty	0<digit>	1<digit>	2<digit>	3<digit>	4<digit>	5<digit>
+day	0<positive>	1<digit>	2<digit>
+mm	0<positive>	0<positive>	0<positive>	10	11	12
+month	Jan	Feb	Mar	Apr	May	Jun	Jul	Aug	Sep	Oct	Nov	Dec
+host	10.<octet>.<octet>.<octet>	192.168.<octet>.<octet>	203.0.113.<octet>
+octet	<digit>	<positive><digit>	1<digit><digit>	2<digit>	24<digit>
+version	<digit>.<small>.<small>
+stage	alpha	beta	rc	nightly
+label	<word>	<word>-<word>	<word>-<word>-<small>
+uuid	<four><four>-<four>-<four>-<four>-<four><four><four>
+four	<hex><hex><hex><hex>
+hex	0	1	2	3	4	5	6	7	8	9	a	b	c	d	e	f
+decimal	<number>.<digit><digit>	-<small>.<digit>	<number>
+number	<small>	<positive><digit><digit>	<positive><digit><digit><digit>	<positive><digit><digit><digit><digit>
+small	<digit>	<positive><digit>
+digit	0	1	2	3	4	5	6	7	8	9
+positive	1	2	3	4	5	6	7	8	9
+truth	true	false
+sentence	<word> <verb>	the <word> <verb> for <word> <number>	<word> <verb> after the <word> of <word> <verb>
+verb	started	failed	finished	opened	closed	expired	changed	arrived
+name	Alice	Bob	Carol	Dave	Erin	Frank	Grace	Heidi	Ivan	Judy	Kenji	Mallory	Niaj	Olivia	Peggy	Rupert
+word	account	billing	cache	data	engine	gateway	index	job	order	payment	query	report	search	session	storage	token	user	web	worker	zone	cart	image	review	team
+ten	<base><base><base><base><base><base><base><base><base><base>
+base	a	c	g	t

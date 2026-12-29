@@ -107,15 +107,17 @@ let ends : () -> () / alloc, fail oom, fail problem, log, state, diverge :=
   | () -> (
     together 30 "a" "aaaaaaaaaaaaaaaaaaaa";
     together 60 "a" "aaaaaaaaaaaaaaaaaaaa";
-    in_steps 100000 "(a|a)*b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    in_steps 100000 "(a|a)*b" "aaaaa";
-    in_steps 0      ""        "";
+    in_steps 100000 "(a|a)*b"       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    in_steps 100000 "(a|a)*b"       "aaaaa";
+    in_steps 100000 raw "(a|a)*\1b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    in_steps 0 "" "";
     in_steps 20 "(?=(a*)*b)a|a(c)" "aac";
     in_steps 40 "(?=(a*)*b)a|a(c)" "aac";
     only "a|ab"    "ab";
     only "b"       "ab";
     only "(?<=a)b" "b";
-    only "(a|a)*b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    only "(a|a)*b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    only raw "(a|a)*\1b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   )
 
 // Where an expression is wrong.

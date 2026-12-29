@@ -2,7 +2,7 @@
 // engine, see README.md.
 //
 // An engine is a function here. It gives the first match that starts at an offset or
-// behind it.
+// behind it, or no_hit.
 let env.core.(
   array.(slice, vec),
   bool.(bool, false, true),
@@ -21,6 +21,13 @@ let {pub} hit := (
   from : u32,
   to   : u32
 )
+
+// Between the modules a hit that ends nowhere stands for no match.
+let {pub} no_hit : hit := hit (from := 0, to := 0xffffffff)
+
+let {pub} if_any : hit -> option hit :=
+  | found when found.to = 0xffffffff -> none
+  | found -> some found
 
 // What a match or a group has found.
 let {pub} part : hit -> str -> str :=
@@ -47,16 +54,15 @@ let group_at : u32 -> slice u32 -> option hit :=
 // The first match behind another one. An empty match right at the end of that one does
 // not count, so a loop over all matches comes to an end.
 let {pub} after :
-  (u32 -> mut x -> option hit / e) -> hit -> str -> mut x -> option hit / e :=
-  | next (from := from, to := to) text x when from = to -> next (behind to text) x
-  | next (from := _, to := to) text x -> match next to x with
-    | some (from := start, to := end) when (start = to) ∧ (end = to) ->
-      next (behind to text) x
+  (u32 -> mut x -> hit / e) -> hit -> str -> mut x -> hit / diverge, e :=
+  | next last text x -> match next (behind last text) x with
+    | found when found.to = last.to -> next (behind found text) x
     | found -> found
 
-// The offset behind the character at an offset.
-let behind : u32 -> str -> u32 :=
-  | at text -> whole_from 3 (at + 1) text
+// Where the search goes on behind a match, which is a character further if that is empty.
+let behind : hit -> str -> u32 :=
+  | last text when last.from = last.to -> whole_from 3 (last.to + 1) text
+  | last _ -> last.to
 
 // The first offset from another one on at which a character starts or the text ends.
 let {pub} whole_from : u32 -> u32 -> str -> u32 :=
@@ -67,73 +73,53 @@ let {pub} whole_from : u32 -> u32 -> str -> u32 :=
 
 // Give every match to step, with what it has made of those before.
 let {pub} fold :
-  (u32 -> mut x -> option hit / s) -> (b -> hit -> b / e) -> b -> str -> mut x ->
+  (u32 -> mut x -> hit / s) -> (b -> hit -> b / e) -> b -> str -> mut x ->
     b / diverge, s, e :=
-  | next step made text x -> (
-    let first := next 0 x;
-    folded next step made first text x
-  )
+  | next step made text x -> folded next step made (next 0 x) text x
 
 let folded :
-  (u32 -> mut x -> option hit / s) -> (b -> hit -> b / e) -> b -> option hit -> str ->
-    mut x -> b / diverge, s, e :=
-  | _ _ made none _ _ -> made
-  | next step made (some found) text x -> (
-    let made := step made found;
-    let more := after next found text x;
-    folded next step made more text x
-  )
+  (u32 -> mut x -> hit / s) -> (b -> hit -> b / e) -> b -> hit -> str -> mut x ->
+    b / diverge, s, e :=
+  | _ _ made found _ _ when found.to = 0xffffffff -> made
+  | next step made found text x ->
+    let made := step made found
+    folded next step made (after next found text x) text x
 
 // Give the parts between the matches to step in the same way. n matches make n + 1 parts,
 // some of them empty, but an empty match at the start or the end of the text cuts
 // nothing.
 let {pub} split :
-  (u32 -> mut x -> option hit / s) -> (b -> str -> b / e) -> b -> str -> mut x ->
+  (u32 -> mut x -> hit / s) -> (b -> str -> b / e) -> b -> str -> mut x ->
     b / diverge, s, e :=
-  | next step made text x -> (
-    let first := next 0 x;
-    parted next step 0 made first text x
-  )
+  | next step made text x -> parted next step 0 made (next 0 x) text x
 
 let parted :
-  (u32 -> mut x -> option hit / s) -> (b -> str -> b / e) -> u32 -> b -> option hit ->
-    str -> mut x -> b / diverge, s, e :=
-  | _ step from made none text _ -> step made (between from (str.len text) text)
-  | next step from made (some found) text x -> (
-    let more := after next found text x;
-    match cuts found text with
-      | false -> parted next step from made more text x
-      | true  -> (
-        let made := step made (between from found.from text);
-        parted next step found.to made more text x
-      )
-  )
-
-let cuts : hit -> str -> bool :=
-  | (from := 0, to := 0) _ -> false
-  | (from := from, to := to) text when (from = to) ∧ (to = str.len text) -> false
-  | _ _ -> true
+  (u32 -> mut x -> hit / s) -> (b -> str -> b / e) -> u32 -> b -> hit -> str -> mut x ->
+    b / diverge, s, e :=
+  | _ step from made found text _
+    when str.len text < found.to ∨ str.len text ≤ found.from ->
+      step made (between from (str.len text) text)
+  | next step from made found text x when found.to = 0 ->
+    parted next step from made (after next found text x) text x
+  | next step from made found text x ->
+    let made := step made (between from found.from text)
+    parted next step found.to made (after next found text x) text x
 
 // Add the text to a page. In place of each match stands what write adds for it.
 let {pub} replace :
-  (u32 -> mut x -> option hit / s) -> (hit -> mut x -> mut builder -> () / e) -> str ->
+  (u32 -> mut x -> hit / s) -> (hit -> mut x -> mut builder -> () / e) -> str ->
     mut x -> mut builder -> () / alloc, fail oom, state, diverge, s, e :=
-  | next write text x page -> (
-    let first := next 0 x;
-    replaced next write 0 first text x page
-  )
+  | next write text x page -> replaced next write 0 (next 0 x) text x page
 
 let replaced :
-  (u32 -> mut x -> option hit / s) -> (hit -> mut x -> mut builder -> () / e) -> u32 ->
-    option hit -> str -> mut x -> mut builder ->
-    () / alloc, fail oom, state, diverge, s, e :=
-  | _ _ from none text _ page -> builder.add (between from (str.len text) text) page
-  | next write from (some found) text x page -> (
-    builder.add (between from found.from text) page;
-    write found x page;
-    let more := after next found text x;
-    replaced next write found.to more text x page
-  )
+  (u32 -> mut x -> hit / s) -> (hit -> mut x -> mut builder -> () / e) -> u32 -> hit ->
+    str -> mut x -> mut builder -> () / alloc, fail oom, state, diverge, s, e :=
+  | _ _ from found text _ page when found.to = 0xffffffff ->
+    builder.add (between from (str.len text) text) page
+  | next write from found text x page ->
+    builder.add (between from found.from text) page
+    write found x page
+    replaced next write found.to (after next found text x) text x page
 
 // Whether a form has a dollar, which can stand for a group.
 let {pub} has_dollar : str -> bool / diverge :=
@@ -160,20 +146,24 @@ let written :
     () / alloc, fail oom, state, diverge :=
   | from form text names places page -> match dollar_from from form with
     | at when at < str.len form -> (
-      builder.add (between from at form) page;
+      add_part from at form page;
       let (end, piece) := piece_at (at + 1) form names;
       match piece with
-        | words   -> builder.add (between at end form) page
+        | words   -> add_part at end form page
         | dollar  -> builder.add "$" page
         | nothing -> ()
         | of_group n -> (
           match group n places with
-            | some found -> builder.add (part found text) page
+            | some found -> add_part found.from found.to text page
             | none       -> ()
         );
       written end form text names places page
     )
-    | end -> builder.add (between from end form) page
+    | end -> add_part from end form page
+
+let {pub} add_part : u32 -> u32 -> str -> mut builder -> () / alloc, fail oom, state :=
+  | from to text page when from < to -> builder.add (between from to text) page
+  | _ _ _ _ -> ()
 
 let piece := (
   | words

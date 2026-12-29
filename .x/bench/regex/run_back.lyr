@@ -1,0 +1,64 @@
+// Time one case on env.std.regex.backtrack, as run.lyr does for the other engine.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  text.(str, string),
+)
+let env.timing.(mixed, read, shortest, text_of, with_bytes, word)
+let env.std.(
+  io.(println),
+  regex.backtrack,
+  regex.backtrack.(expression, hit, out_of_steps),
+  text.builder,
+)
+
+let r := arena 4000000000
+
+let steps : u32 := 4000000000
+
+let main :=
+  | () -> (
+    let (work, source, given) := (word 0, word 1, word 2);
+    let data := mut (vec.empty_in r ());
+    let ends := mut (vec.empty_in r ());
+    let page := mut (builder.empty_in r);
+    read data ends;
+    let text  := text_of (vec.view data);
+    let form  := string.view given;
+    let lines := vec.view ends;
+    let x     := mut (backtrack.parse_in r (string.view source));
+    let sum   := mut (u32 0);
+    let time  := shortest 0 0 0xffffffffffff (
+      | () -> (
+        builder.clear page;
+        sum := match string.view work with
+          | "back_count"  -> backtrack.fold steps with_hit 0 text x
+          | "back_occurs" -> each_line 0 0 0 lines text x
+          | _ -> (
+            backtrack.replace steps form text x page;
+            0
+          );
+        0
+      )
+    );
+    println "${with_bytes 0 sum (str.bytes (builder.view page))} ${time}"
+  )
+
+let with_hit : u32 -> hit -> u32 :=
+  | sum found -> mixed (mixed sum found.from) found.to
+
+let each_line :
+  u32 -> u32 -> u32 -> slice u32 -> str -> mut expression ->
+    u32 / alloc, fail oom, fail out_of_steps, state, diverge :=
+  | n from sum ends text x when n < slice.len ends -> (
+    let line := backtrack.part (hit (from := from, to := ends[n])) text;
+    let more := match backtrack.occurs steps line x with
+      | true  -> mixed sum n
+      | false -> sum;
+    each_line (n + 1) (ends[n] + 1) more ends text x
+  )
+  | _ _ sum _ _ _ -> sum

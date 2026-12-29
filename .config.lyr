@@ -60,6 +60,7 @@ let std_suites := [
   task (name := "random",      action := test "//std/random:spec"),
   task (name := "regex",       action := test "//std/regex:spec"),
   task (name := "regex_forms", action := test "//std/regex:forms_spec"),
+  task (name := "regex_uses",  action := test "//std/regex:uses_spec"),
   task (name := "regex_ways",  action := test "//std/regex:ways_spec"),
   task (name := "regex_wrong", action := test "//std/regex:wrong_spec"),
   task (name := "scan",        action := test "//std/text:scan_spec"),

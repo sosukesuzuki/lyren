@@ -1,0 +1,63 @@
+group	name	text	work	expression	form	use
+search	word	prose	count	ownership		grep for a word
+search	absent	prose	count	Sherlock Holmes		A phrase that is not there
+search	any_case	prose	count	(?i)the checker		The flag i of JavaScript, grep -i
+search	names	prose	count	Rust|OCaml|Haskell|Lean|Agda|MoonBit		One of some words
+search	todo	code	count	\b(?:TODO|FIXME|XXX|HACK)\b		Warning comments, as a linter finds them
+search	suffix	prose	count	\b\w+ing\b		Words by their ending
+search	email	events	count	[\w.+-]+@[\w.-]+\.[\w.-]+		Addresses in a log
+search	link	prose	count	\w+://[^/\s?#]+[^\s?#]+(?:\?[^\s#]*)?(?:#\S*)?		Links in a text
+search	ipv4	events	count	(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)		Hosts in a log
+search	date	events	count	\d{4}-\d{2}-\d{2}		Days of ISO 8601
+search	uuid	records	count	[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}		Identifiers in JSON
+search	secret	code	count	AKIA[0-9A-Z]{16}|ghp_[0-9A-Za-z]{36}		A scanner for keys
+search	kanji	japanese	count	所有権		A word outside of ASCII
+search	katakana	japanese	count	[ァ-ヶー]+		A class outside of ASCII
+search	dna	dna	count	[cgt]gggtaaa|tttaccc[acg]		regex-redux of the Benchmarks Game
+search	error_lines	events	count	(?m)^.*level=ERROR.*$		Whole lines with a word
+tokens	words	prose	count	\w+		A count of words
+tokens	columns	access	count	\S+		The fields of awk
+tokens	numbers	table	count	-?\d+(?:\.\d+)?		Numbers in a table
+tokens	lexer	script	count	//.*|/\*(?s:.*?)\*/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[A-Za-z_$][\w$]*|\d+(?:\.\d+)?|=>|[=!]==?|&&|\|\||[-+*/%<>=!&|?:;,.(){}\[\]]		A highlighter for JavaScript
+tokens	tags	page	count	<[^>]+>		Tags of HTML
+tokens	strings	records	count	"(?:[^"\\]|\\.)*"		Texts of JSON
+checks	address	addresses	occurs	^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$		An input of the type email in HTML
+checks	identifier	identifiers	whole	(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}		A UUID in a request
+checks	version	versions	occurs	^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$		The expression of semver.org
+checks	label	labels	occurs	^[a-z0-9]([-a-z0-9]*[a-z0-9])?$		A name in Kubernetes
+checks	host	hosts	whole	(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)		An address of IPv4
+checks	instant	instants	occurs	^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$		A time of RFC 3339
+checks	robot	access	occurs	(?i)bot|crawl|spider|slurp		A filter for user agents
+checks	picture	paths	occurs	\.(?:jpe?g|png|gif|svg|webp)$		A rule of webpack
+checks	failure	events	occurs	status=5\d\d		grep on a log
+groups	request	access	fields	^(\S+) (\S+) (\S+) \[([^\]]+)\] "(\S+) (\S+) ([^"]*)" (\d{3}) (\d+|-) "([^"]*)" "([^"]*)"$		The combined log of Apache
+groups	url	urls	fields	^(([^:/?#]+):)?(//([^/?#]*))?([^?#]*)(\?([^#]*))?(#(.*))?		Appendix B of RFC 3986
+groups	release	versions	fields	^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$		The expression of semver.org
+groups	route	paths	fields	^/api/v(\d+)/([^/]+?)/([^/]+?)/?$		A route of Express or gorilla/mux
+groups	message	events	fields	^time=(.*?) level=(\w+) .*msg="(.*)"		A log line, as people write that first
+groups	pairs	events	groups	(\w+)=("[^"]*"|\S+)		Pairs of logfmt
+groups	links	prose	groups	\[([^\]]+)\]\(([^)]+)\)		Links of Markdown
+groups	attributes	page	groups	([a-zA-Z-]+)="([^"]*)"		Attributes of HTML
+groups	declarations	code	groups	(?m)^let (?:\{pub\} )?(?<name>\w+) :		An index of a source, as ctags makes one
+edits	spaces	prose	replace	\s+	 	White space as one blank
+edits	line_ends	code	replace	(?m)[ \t]+$		No white space at the end of a line
+edits	snake_case	script	replace	([a-z])([A-Z])	$1_$2	Names in another style
+edits	escape	prose	replace	[&<>"']	&$0;	Signs that HTML gives a meaning
+edits	days	events	replace	(\d{4})-(\d\d)-(\d\d)	$3.$2.$1	Dates in another order
+edits	slug	prose	replace	[^a-z0-9]+	-	A title as a part of a URL
+edits	comments	code	replace	//.*		A source without its comments
+edits	lines	access	split	\r?\n		The lines of a text
+edits	cells	table	split	\s*,\s*		A list with commas
+looks	password	passwords	back_occurs	^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$		A rule for passwords
+looks	twice	prose	back_count	\b(\w+) \1\b		A word that stands twice
+looks	thousands	table	back_replace	\B(?=(?:\d{3})+(?!\d))	,	Commas between the thousands
+first_use	short	versions	parse	\d+\.\d+		An expression that a program reads and uses once
+first_use	email	addresses	parse	^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$		The same with counts
+first_use	request	access	parse	^(\S+) (\S+) (\S+) \[([^\]]+)\] "(\S+) (\S+) ([^"]*)" (\d{3}) (\d+|-) "([^"]*)" "([^"]*)"$		The same with groups
+hostile	again	capitals	count	.*[^A-Z]|[A-Z]		Each search reads to the end in vain
+hostile	firewall	equation	count	.*.*=.*;		After the rule that stopped Cloudflare in 2019
+hostile	blanks	blanks	count	\s+$		After the one that stopped Stack Overflow in 2016
+hostile	states	dna	count	a[acgt]{20}tttt		A million states
+hostile	states_groups	dna	groups	([acgt]*?)[acgt]{20}a([acgt]*)		The same with groups
+hostile	not_behind	capitals	back_count	(?<!B)A		A look back that fails everywhere
+hostile	behind	few_events	back_count	(?<=took=)\d+		A look back that fails nearly everywhere

@@ -1,0 +1,145 @@
+// env.std.regex.search: the first match from an offset on, see design.md.
+let env.core.(
+  array.(slice, vec),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+  text.(bytes),
+)
+let env.std.(
+  regex.code.(nowhere, peek, poke, word_in),
+  regex.groups.(sharpen),
+  regex.hits.(hit,   no_hit),
+  regex.sieve.(paid, skipped),
+  regex.sieve_plan.(planned),
+  regex.states.(begin, learn, regex, warm_up),
+  regex.table.(
+    any_end, at_start, began, blurred, dead, empty, for_first, for_here, hidden, idle,
+    paired_at, size_at, starts_at, unknown, width_at
+  ),
+  regex.tree.(grows),
+)
+
+let {pub} first_from : u32 -> bytes -> mut regex -> hit / grows :=
+  | at data _ when slice.len data < at -> no_hit
+  | at data x -> match planned at data x with
+    | plan when plan < at_start ->
+      let (start, clear) := skipped plan at data (vec.view x.table)
+      searched at start clear data x
+    | _ when at = 0 -> first_at for_here 0 data x
+    | _             -> no_hit
+
+// A sieve has skipped from one offset to another, and the machine has to pass a third. To
+// start it takes as long as to read twenty bytes. If that was in vain it counts for more,
+// since the next plan might have known better.
+let searched : u32 -> u32 -> u32 -> bytes -> mut regex -> hit / grows :=
+  | at start _ data x when start = nowhere  ->
+    paid (slice.len data - at) 0 0 x.table
+    no_hit
+  | at start clear _ x when clear = blurred ->
+    paid (start - at) 0 8 x.table
+    hit (from := start, to := start + word_in size_at x.table)
+  | at start clear data x ->
+    let here := begin for_first start data x
+    let (from, to, stop) := walk here start start nowhere clear data x
+    paid (start - at) (stop + 1 - start) (20 + 40 * (to >> 31)) x.table
+    match to with
+      | _ when to = nowhere -> first_from (stop + 1) data x
+      | _ when to = blurred -> sharpen for_first from data x
+      | _                   -> hit (from := from, to := to)
+
+// The match that a search in a mode finds from one offset alone.
+let {pub} first_at : u32 -> u32 -> bytes -> mut regex -> hit / grows :=
+  | mode at data x ->
+    let (_, to, _) := walk (begin mode at data x) at at nowhere 0 data x
+    hit (from := at, to := to)
+
+// Go on from a state until no way is left, with a match or behind the offset clear. The
+// answer is the start and the end of the match, and the offset of the last byte read.
+let walk :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut regex -> (u32, u32, u32) / grows :=
+  | here at from to clear data x -> match known x.table data here at from to clear with
+    | (0, stop, from, to)    ->
+      warm_up (stop + 1 - at) x.table
+      (from, to, stop)
+    | (here, stop, from, to) -> walk (learn here stop data x) stop from to clear data x
+
+// The same for as long as the entries are known. The answer has the state that lacks one,
+// or 0, and its offset first.
+let known :
+  mut (vec u32) -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32, u32) / state, diverge :=
+  | table data here at from to clear ->
+    let stops := match clear & to with
+      | both when both = nowhere -> any_end
+      | _                        -> any_end + idle
+    match glide table[0..vec.len table] data stops here at from 0 with
+      | (here, at, from, next) when next = unknown -> (here, at, from, to)
+      | (_,    at, from, next) when next = dead    -> (0,    at, from, to)
+      | (_, at, from, next) ->
+        let from := since from at next
+        let to   := match next & any_end with
+          | 0 -> to
+          | news when news = hidden -> blurred
+          | _                       -> at
+        match next & idle with
+          | 8 when to < nowhere ∨ clear ≤ at ∨ slice.len data ≤ at -> (0, at, from, to)
+          | _ -> known table data next (at + 1) from to clear
+
+// Where the ways of a state began, if those before did at from and it is for this offset.
+let since : u32 -> u32 -> u32 -> u32 :=
+  | from at next -> from + (at - from) * (next & began)
+
+// Go over the bytes whose entries have none of some news: the state and the offset in
+// front of the first other one, where the ways began, and that entry.
+//
+// A state below paired has an entry for each two classes too. Where that does not do, the
+// next turn gets 0 for paired and takes one byte. While a state stays the same, the
+// processor need not wait for one entry to ask for the next.
+let glide :
+  mut (slice u32) -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32, u32) / state, diverge :=
+  | table data stops here at from paired
+    when here < paired
+      ∧ at < 0x7ffffff0
+      ∧ at + 1 < slice.len data
+      ∧ starts_at ≤ slice.len table -> (
+        let first  := table[u32 data[at]];
+        let second := table[u32 data[at + 1]];
+        match second + first * table[width_at] + here with
+          | n when n < slice.len table -> (
+            match table[n] with
+              | next when (next = here) ∧ (next & (stops | began) = 0) ->
+                glide table data stops here (at + 2) from paired
+              | next when next & stops = 0 ->
+                glide table data stops next (at + 2) (since from (at + 1) next) paired
+              | next when next = unknown   ->
+                join n here first second table
+                glide table data stops here at from 0
+              | _                          -> glide table data stops here at from 0
+          )
+          | _                          -> (here, at, from, dead)
+      )
+  | table data stops here at from _
+    when at < slice.len data ∧ starts_at ≤ slice.len table -> (
+      match (table[paired_at], here + table[u32 data[at]]) with
+        | (paired, n) when n < slice.len table -> (
+          match table[n] with
+            | next when 0 < next & stops -> (here, at, from, next)
+            | next -> glide table data stops next (at + 1) (since from at next) paired
+        )
+        | _                                    -> (here, at, from, dead)
+    )
+  | table _ _ here at from _ -> (here, at, from, peek here table)
+
+// Make the entry at a place for a state and two classes, of the two that it stands for.
+// It is dead if the first of these has news that the second one does not make stale.
+let join : u32 -> u32 -> u32 -> u32 -> mut (slice u32) -> () / state :=
+  | n here first second table ->
+    let one := peek (here + first) table
+    let two := peek (one + second) table & unknown
+    match one & empty with
+      | 0 -> poke n two table
+      | 1 when 0 < two & began + idle -> poke n two table
+      | _ when one = unknown          -> ()
+      | _                             -> poke n dead table

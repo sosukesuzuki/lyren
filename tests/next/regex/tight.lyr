@@ -1,0 +1,86 @@
+// What makes a search faster needs storage. An expression whose provider refuses that
+// goes on without it, and a long text needs no more than a short one. The numbers follow
+// from the texts.
+let env.core.(
+  bool.(false, true),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, provider),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  io.(println),
+  regex,
+  regex.(hit, problem, regex),
+  text.builder,
+  text.builder.(builder),
+)
+
+let r  := arena 4000000
+
+let r1 := arena 16000
+
+let r2 := arena 3600
+
+let r3 := arena 200000
+
+let r4 := arena 1000000
+
+let r5 := arena 20000
+
+let main :=
+  | () ->
+    // No room for the entries for two classes, and none for the sample of a sieve.
+    often r1 "^(?:monday|tuesday|wednesday|thursday|friday)$" "wednesday"
+    often r2 raw "(a|b)+?(?:(ab)|ba){2}c?\b" "abcabcababab"
+    // A trace goes over all of this text, for the start and for the groups.
+    let page := mut (builder.empty_in r)
+    filled 200000 page
+    let text  := builder.view page
+    let x     := mut (regex.parse_in r3 raw "\w{3}\b")
+    let few   := mut (regex.parse_in r5 raw "\w{3}\b")
+    let front := regex.part (hit (from := 0, to := 4000)) text
+    println (told (regex.first front few))
+    println (told (regex.first text  x))
+    let y   := mut (regex.parse_in r3 "(?:(a)|(b))*")
+    let all := regex.groups_of (hit (from := 0, to := str.len text)) text y
+    println "${told (regex.group 1 all)} ${told (regex.group 2 all)}"
+    // States of some hundred ways fill the table again and again.
+    let drawn := mut (builder.empty_in r)
+    letters 20000 1 drawn
+    let z := mut (regex.parse_in r4 "a[ab]{600}c|z")
+    println (told (regex.first (builder.view drawn) z))
+
+let often :
+  provider -> str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | p form text ->
+    let x := mut (regex.parse_in p form)
+    println "${form}: found ${found 9000 0 text x} of 9000 times"
+
+let found : u32 -> u32 -> str -> mut regex -> u32 / alloc, state, diverge :=
+  | 0 n _ _ -> n
+  | left n text x -> match with (attempt oom) (regex.occurs text x) with
+    | ok true  -> found (left - 1) (n + 1) text x
+    | ok false -> found (left - 1) n text x
+    | err _    -> found (left - 1) n text x
+
+let filled : u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _    -> ()
+  | n page -> (
+    builder.add "ab" page;
+    filled (n - 1) page
+  )
+
+let letters : u32 -> u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | n seed page -> (
+    builder.add_char (0x61 + (seed >> 20 & 1)) page;
+    letters (n - 1) (seed * 1664525 + 1013904223) page
+  )
+
+let told : option hit -> string :=
+  | some (from := from, to := to) -> "${from}-${to}"
+  | none -> "none"

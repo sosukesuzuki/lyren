@@ -83,7 +83,7 @@ let suites := [
   "cookie", "csv", "doc", "encoding", "flags", "fs", "gzip", "http", "io", "iter",
   "iter_ends", "iter_pulls", "iter_rest", "iter_sinks", "json",
   "mem", "mime", "normal", "num", "pack", "pattern", "ptr", "ptr_device", "ptr_pool",
-  "random", "regex", "regex_forms",
+  "random", "regex", "regex_forms", "regex_uses",
   "regex_ways", "regex_wrong", "scan", "sql", "std", "sync", "table",
   "template", "text", "text_diff", "texts", "thread", "time", "unicode", "url", "words",
   "write", "xml", "zlib",

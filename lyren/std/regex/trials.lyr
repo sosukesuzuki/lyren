@@ -1,0 +1,401 @@
+// env.std.regex.trials: go the ways of a program one after another, see design.md.
+//
+// All that changes lies in one row. It starts with the twelve words below. Then come the
+// slots of the groups, the marks of the forks and the memory. Behind them is the pile of
+// what a search comes back to, two words for each: another way and its offset, or a place
+// of the row and what was there before.
+//
+// The search itself and each look put a floor of four words on the pile: the step of the
+// look or 0, the offset at which it stands or at which the match has to end, the offset
+// from which this try has started, and the floor below it.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u8, u32),
+  text.(bytes),
+)
+let env.std.(
+  regex.code.(class_at, inside, kind_of, nowhere, peek, poke, word),
+  regex.program.(any_length, is_closed, way),
+  regex.tree.(least),
+)
+
+// The first step, and the one behind the edges that a start in front of a byte has passed
+// already. Then where the marks start, and the last offset at which a match may start.
+let {pub} entry_at : u32 := 0
+
+let {pub} marks_at : u32 := 2
+
+let {pub} last_at : u32 := 3
+
+// 1 if the search takes the moves of the program.
+let {pub} quick_at : u32 := 4
+
+// Where the memory starts, and the first offset and how many it has two bits for at each
+// fork.
+let {pub} memory_at : u32 := 5
+
+let {pub} origin_at : u32 := 6
+
+let {pub} span_at : u32 := 7
+
+// The offset, the step and the floor from which a run goes on that has had to stop.
+let {pub} reached_at : u32 := 8
+
+let {pub} step_at : u32 := 9
+
+let {pub} floor_at : u32 := 10
+
+// The steps that the last reference has taken beyond those that the run had.
+let {pub} owed_at : u32 := 11
+
+let {pub} slots_at : u32 := 12
+
+// In the place of an end: the steps are used up, or the row is too short.
+let {pub} spent : u32 := 0xfffffffe
+
+let {pub} cramped : u32 := 0xfffffffd
+
+// Stands on the pile for the two bits of a fork within a look. It is no place of the row.
+let remembered : u32 := 0x40000000
+
+// Try the ways from a step on, the first one first, with some steps left. The answer is
+// the end of the match or nowhere, the top of the pile and the steps that are left.
+//
+// Step 0 stands for a way that leads nowhere. That takes back what it has changed and
+// goes the last one that is left.
+let {pub} run :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> bytes -> mut (slice u32) ->
+    (u32, u32, u32) / state, diverge :=
+  | 0 _ top left floor program data row when floor < top -> (
+    let was := peek (top - 1) row;
+    match peek (top - 2) row with
+      | n when way < n -> run (n - way) was (top - 2) left floor program data row
+      | place ->
+        poke place was row
+        run 0 0 (top - 2) left floor program data row
+  )
+  | 0 _ _ left floor program data row    -> (
+    match again floor program data row with
+      | (0xffffffff, _, _, _) -> (nowhere, floor, left)
+      | (n, at, top, below)   -> run n at top left below program data row
+  )
+  | n at top left floor program data row ->
+    let (n, at, top, left) := match peek quick_at row with
+      | 1 when (word n program & 15) - 1 < 2 -> moved n at top left program data row
+      | _                                    -> (n, at, top, left)
+    match word n program with
+      | _ when n = 0    -> run 0 at top left floor program data row
+      | _ when left = 0 -> (stopped spent   n at floor row, top, 0)
+      | _ when slice.len row < top + 8 -> (stopped cramped n at floor row, top, left)
+      | 0 -> (
+        match ended at top floor program row with
+          | (0xffffffff, _, _, _) -> (at, top, left - 1)
+          | (n, at, top, below)   -> run n at top (left - 1) below program data row
+      )
+      | does when 11 < does & 15 ->
+        let (found, size) := fits (
+          word (n + 1) program
+        ) (at - (does >> 18)) 0 program data
+        let next := word (n + 2) program * (found ^ does >> 1 & 1)
+        run next at top (left - least left (size + 1)) floor program data row
+      | does when 7 < does & 15  ->
+        let from := at + 1 - least (at + 1) (does >> 18)
+        lay n at from floor top row
+        let (n, at) := match does & 1 with
+          | 0 -> (word (n + 1) program, at)
+          | _ -> (0, 0)
+        run n at (top + 4) (left - 1) (top + 4) program data row
+      | does when does & 15 = 5  -> (
+        let from := peek (slots_at + word (n + 1) program) row;
+        match peek (slots_at + word (n + 1) program + 1) row with
+          | 0xffffffff -> run 0 at top (left - 1) floor program data row
+          | to ->
+            let same := alike (does >> 4) from to at data
+            let next := word (n + 2) program * (1 - least (to - from - same) 1)
+            let paid := least left (same + 1)
+            poke owed_at (same + 1 - paid) row
+            run next (at + same) top (left - paid) floor program data row
+      )
+      | does ->
+        let (next, top) := stepped does n at top floor program data row
+        run next (
+          at + bit (decide_bool (does = 1))
+        ) top (left - 1) floor program data row
+
+// Keep where a run goes on, and give the reason why it has stopped.
+let stopped : u32 -> u32 -> u32 -> u32 -> mut (slice u32) -> u32 / state :=
+  | reason n at floor row ->
+    pile at n reached_at row
+    poke floor_at floor row
+    reason
+
+// 1 if the steps from one on take the bytes from an offset on up to their end, and else
+// 0, and how many have. No byte stands in front of the text.
+let fits : u32 -> u32 -> u32 -> slice u32 -> bytes -> (u32, u32) / diverge :=
+  | n at size program data -> match word n program with
+    | 0 -> (1, size)
+    | _ when word (word (n + 1) program + class_at at data program) program = 0 -> (
+      0,
+      size
+    )
+    | _ -> fits (word (n + 2) program) (at + 1) (size + 1) program data
+
+// Take the moves for as long as these take bytes and the pile has room.
+let moved :
+  u32 -> u32 -> u32 -> u32 -> slice u32 -> bytes -> mut (slice u32) ->
+    (u32, u32, u32, u32) / state, diverge :=
+  | n at top left program data row
+    when 0 < left ∧ top < 0x7ffffff0 ∧ top + 1 < slice.len row ->
+      let place := n + 2 * class_at at data program
+      let other := word (place + 5) program
+      row[top] := other
+      row[top + 1] := at
+      (
+        match word (place + 4) program with
+          | 0 -> (0, at, top + (other >> 30), left - 1)
+          | to when to < way ->
+            moved to (at + 1) (top + (other >> 30)) (left - 1) program data row
+          | to -> (to - way, at, top + (other >> 30), left)
+      )
+  | n at top left _ _ _ -> (n, at, top, left)
+
+// Lay the floor of a search, whose next run tries from an offset on.
+let {pub} start : u32 -> u32 -> u32 -> mut (slice u32) -> () / state :=
+  | at goal floor row ->
+    poke origin_at at row
+    pile 0 floor step_at row
+    lay 0 goal (at - 1) 0 (floor - 4) row
+
+// Put a floor on the pile.
+let lay : u32 -> u32 -> u32 -> u32 -> u32 -> mut (slice u32) -> () / state :=
+  | look at from below top row -> (
+    pile look at top row;
+    pile from below (top + 2) row
+  )
+
+let pile : u32 -> u32 -> u32 -> mut (slice u32) -> () / state :=
+  | what value top row -> (
+    poke top what row;
+    poke (top + 1) value row
+  )
+
+// A step that takes a byte, forks, keeps an offset or passes an edge: the step behind it
+// or 0, and the top of the pile.
+let stepped :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> bytes -> mut (slice u32) ->
+    (u32, u32) / state :=
+  | does n at top floor program data row ->
+    let first  := word (n + 1) program
+    let second := word (n + 2) program
+    let class  := class_at at data program
+    match does with
+      | 3 -> (
+        change (slots_at + first) at top row;
+        (second, top + 2)
+      )
+      | 4 ->
+        let before := kind_of (class_at (at - 1) data program) program
+        (second * (first >> (5 * before + kind_of class program & 31) & 1), top)
+      | 1 -> (second * word (first + class) program, top)
+      | _ -> match recalled does at top floor program row with
+        | (1, top) -> (0, top)
+        | (2, top) -> (word (slice.len program - 257) program, top)
+        | (_, top) -> forked does first second class at top program row
+
+// Change a place for as long as this way goes on.
+let change : u32 -> u32 -> u32 -> mut (slice u32) -> () / state :=
+  | place value top row -> (
+    pile place (peek place row) top row;
+    poke place value row
+  )
+
+// A way that has taken no byte since it was at a fork goes round in a circle.
+let forked :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut (slice u32) ->
+    (u32, u32) / state :=
+  | does first second class at top program row ->
+    let mark := peek marks_at row + (does >> 4)
+    let (seen, top) := match does & 4 with
+      | 0 -> (0, top)
+      | _ -> (
+        let was := peek mark row;
+        change mark (at + 1) top row;
+        (was, top + 2)
+      )
+    match seen with
+      | _ when seen = at + 1                 -> (0,      top)
+      | _ when is_closed first class program -> (second, top)
+      | _ when is_closed second class program -> (first,  top)
+      | _ -> (
+        pile (way + second) at top row;
+        (first, top + 2)
+      )
+
+// What the memory knows of a fork at an offset, and the top of the pile. 1 says that a
+// way has been there, so nothing new comes of it, and 2 that it leads to the end of its
+// look. From now on it says 1. In a look that has to end at one place, or where ways go
+// round in circles, that would not hold for the next try.
+let recalled :
+  u32 -> u32 -> u32 -> u32 -> slice u32 -> mut (slice u32) -> (u32, u32) / state :=
+  | does at top floor program row ->
+    let fork   := does >> 4
+    let span   := peek span_at row
+    let offset := at - peek origin_at row
+    let look   := peek (floor - 4) row
+    match word look program & 1 | does & 4 with
+      | _ when span ≤ offset -> (0, top)
+      | _ when look = 0      -> (exchanged (fork * span + offset) 1 row, top)
+      | other when 0 < other -> (0, top)
+      | _ -> match exchanged (fork * span + offset) 1 row with
+        | 0    -> (
+          pile remembered (fork * span + offset) top row;
+          (0, top + 2)
+        )
+        | bits -> (
+          let _ := exchanged (fork * span + offset) bits row;
+          (bits, top)
+        )
+
+// Put two bits into the memory, and give those that were there.
+let exchanged : u32 -> u32 -> mut (slice u32) -> u32 / state :=
+  | n bits row ->
+    let place := peek memory_at row + (n >> 4)
+    let all   := peek place row
+    let was   := all >> (2 * n & 31) & 3
+    poke place (all ^ (was ^ bits) << (2 * n & 31)) row
+    was
+
+// No way is left above a floor. The search goes on from a later start, a look back from
+// an earlier one, and else the look has found nothing. The answer is the step, or nowhere
+// if all is over, the offset, the top and the floor.
+let again :
+  u32 -> slice u32 -> bytes -> mut (slice u32) ->
+    (u32, u32, u32, u32) / state, diverge :=
+  | floor program data row ->
+    let look := peek (floor - 4) row
+    let at   := peek (floor - 3) row
+    let from := peek (floor - 2) row
+    let does := word look program
+    match does >> 4 & any_length with
+      | _ when look = 0 -> (
+        let before := kind_of (class_at from data program) program;
+        let last   := peek last_at row;
+        match opening (from + 1) last before (slice.len program - 256) program data with
+          | first when last < first -> (nowhere, 0, 0, 0)
+          | first ->
+            poke (floor - 2) first row
+            let entry := peek (entry_at + bit (first < slice.len data)) row
+            match slice.len data ≤ first ∧ is_closed entry 0 program with
+              | true  -> (nowhere, 0, 0, 0)
+              | false -> (entry, first, floor, floor)
+      )
+      | most
+        when (does & 1 = 1)
+          ∧ 0 < from
+          ∧ (at + 1 - from < most + 1 ∨ (most = any_length)) ->
+            poke (floor - 2) (from - 1) row
+            let starts := kind_of (class_at (from - 1) data program) program < inside
+            (word (look + 1) program * bit starts, from - 1, floor, floor)
+      | _ -> (
+        word (look + 2) program * (does >> 1 & 1),
+        at,
+        floor - 4,
+        peek (floor - 1) row
+      )
+
+// The first offset up to a last one at which a match can start behind a byte of a kind.
+// The end of the text is left to the caller.
+let opening : u32 -> u32 -> u32 -> u32 -> slice u32 -> bytes -> u32 / diverge :=
+  | at last before words program data when at < slice.len data ∧ at ≤ last -> (
+    match word (words + u32 data[at]) program with
+      | own when own >> (3 + before & 31) & 1 = 0 ->
+        opening (at + 1) last (own & 7) words program data
+      | _                                         -> at
+  )
+  | at _ _ _ _ _ -> at
+
+// A way has come to the end of the match or of the body of a look. The answer is as that
+// of again, with nowhere for a match.
+let ended :
+  u32 -> u32 -> u32 -> slice u32 -> mut (slice u32) ->
+    (u32, u32, u32, u32) / state, diverge :=
+  | at top floor program row ->
+    let look := peek (floor - 4) row
+    let goal := peek (floor - 3) row
+    let does := word look program
+    match look with
+      | 0 when (goal = nowhere) ∨ (goal = at)                -> (nowhere, 0, 0, 0)
+      | _ when (look = 0) ∨ (does & 1 = 1) ∧ 0 < (goal ^ at) -> (0, at, top, floor)
+      | _ ->
+        let below := peek (floor - 1) row
+        let marks := peek marks_at row
+        settle 2 marks floor top row
+        (
+          word (look + 2) program * (~does >> 1 & 1),
+          goal,
+          gathered floor (floor - 4) top marks row,
+          below
+        )
+
+// A look never comes back for another way of its body. The marks become what they were,
+// the last change first. A fork on this way leads to the end, and the memory can say so
+// unless a group has kept an offset behind it.
+let settle : u32 -> u32 -> u32 -> u32 -> mut (slice u32) -> () / state, diverge :=
+  | bits marks floor top row when floor < top -> (
+    let value := peek (top - 1) row;
+    match peek (top - 2) row with
+      | place when place < marks -> settle 0 marks floor (top - 2) row
+      | place ->
+        match place with
+          | _ when place = remembered -> (
+            let _ := exchanged value bits row;
+            ()
+          )
+          | _                         -> poke place value row
+        settle bits marks floor (top - 2) row
+  )
+  | _ _ _ _ _ -> ()
+
+// What the groups of a look have found stays on the pile, to be taken back with the way
+// around it. The answer is the new top.
+let gathered : u32 -> u32 -> u32 -> u32 -> mut (slice u32) -> u32 / state, diverge :=
+  | n size top marks row when n < top -> (
+    match peek n row with
+      | place when place < marks ->
+        pile place (peek (n + 1) row) size row
+        gathered (n + 2) (size + 2) top marks row
+      | _                        -> gathered (n + 2) size top marks row
+  )
+  | _ size _ _ _ -> size
+
+// Take everything down to a floor from the pile and make it as it was.
+let {pub} undo : u32 -> u32 -> mut (slice u32) -> () / state, diverge :=
+  | floor top row when floor < top ->
+    poke (peek (top - 2) row) (peek (top - 1) row) row
+    undo floor (top - 2) row
+  | _ _ _ -> ()
+
+// How many of the bytes between two offsets stand at a third one too, from the first one
+// on.
+let alike : u32 -> u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | any_case from to at data -> alike_from any_case from to at data - from
+
+let alike_from : u32 -> u32 -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | any_case from to at data
+    when from < to ∧ from < slice.len data ∧ at < slice.len data -> (
+      match lower any_case data[from] ^ lower any_case data[at] with
+        | 0 -> alike_from any_case (from + 1) to (at + 1) data
+        | _ -> from
+    )
+  | _ from _ _ _ -> from
+
+let lower : u32 -> u8 -> u8 :=
+  | 1 c when 0x41 ≤ c ∧ c ≤ 0x5a -> c + 32
+  | _ c -> c
+
+let bit : bool -> u32 :=
+  | true  -> 1
+  | false -> 0

@@ -49,6 +49,7 @@ let main :=
     other_than raw "(?s:.)*" "ab";
     other_than raw "\b[ab]+\b" "ab a";
     other_than raw "é" "éa";
+    other_than raw "(?s:.)*(?:\b|\B)(?s:.)*" "aé";
     words_without "abc|xyz" "abc a1b xyz";
     limits ()
   )

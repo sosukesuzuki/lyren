@@ -1,0 +1,93 @@
+// The first two hashes of replay.lyr, from env.std.regex.backtrack. A text for which the
+// steps do not do gets a line that says so.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.pieces.(mixed, piece_at, text_of, with_bytes, with_truth, with_words)
+let env.std.(
+  host.(gather_input),
+  io.(println),
+  regex.backtrack,
+  regex.backtrack.(expression, hit, out_of_steps),
+  text.builder,
+)
+
+let r := arena 4000000000
+
+let steps : u32 := 20000000
+
+let main :=
+  | () ->
+    let data := mut (vec.empty_in r ())
+    let _    := gather_input data
+    forms 0 (text_of (vec.view data))
+
+let forms : u32 -> str -> () / alloc, fail oom, log, state, diverge :=
+  | at input when at < str.len input -> forms (form_at at input) input
+  | _ _ -> ()
+
+let form_at : u32 -> str -> u32 / alloc, fail oom, log, state, diverge :=
+  | at input ->
+    let (sign, form, end) := piece_at at input
+    match sign with
+      | 69 -> (
+        match with (attempt backtrack.problem) (backtrack.parse_in r form) with
+          | err _ -> end
+          | ok x  -> (
+            let x := mut x;
+            texts end input x
+          )
+      )
+      | _  -> (
+        println "refused";
+        end
+      )
+
+let texts :
+  u32 -> str -> mut expression -> u32 / alloc, fail oom, log, state, diverge :=
+  | at input x -> match piece_at at input with
+    | (84, text, end) ->
+      match with (attempt out_of_steps) (answer text x) with
+        | ok line -> println line
+        | err _   -> println "steps"
+      texts end input x
+    | _               -> at
+
+let answer :
+  str -> mut expression ->
+    string / alloc, fail oom, fail out_of_steps, state, diverge :=
+  | text x ->
+    let hits  := backtrack.fold steps with_hit 0 text x
+    let all   := each_match (backtrack.first steps text x) 0 text x
+    let whole := with_truth all   (backtrack.whole  steps text x)
+    let asked := with_truth whole (backtrack.occurs steps text x)
+    "${hits} ${edits asked text x}"
+
+let with_hit : u32 -> hit -> u32 :=
+  | sum found -> mixed (mixed sum found.from) found.to
+
+let each_match :
+  option hit -> u32 -> str -> mut expression ->
+    u32 / alloc, fail oom, fail out_of_steps, state, diverge :=
+  | none sum _ _ -> sum
+  | (some found) sum text x ->
+    let more := with_words 0 sum (backtrack.groups x)
+    each_match (backtrack.after steps found text x) more text x
+
+let edits :
+  u32 -> str -> mut expression ->
+    u32 / alloc, fail oom, fail out_of_steps, state, diverge :=
+  | sum text x ->
+    let page := mut (builder.empty_in r)
+    backtrack.replace steps "<$1$$$0>" text x page
+    with_part (backtrack.split steps with_part sum text x) (builder.view page)
+
+let with_part : u32 -> str -> u32 / diverge :=
+  | sum part -> with_bytes 0 (mixed sum 256) (str.bytes part)

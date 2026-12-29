@@ -213,7 +213,7 @@ let told : str -> string / alloc, fail oom, state, diverge :=
 | `(x)`, `(?:x)` | A group, and one that does not count |
 | `^`, `$`, `\b` | The start and the end of the text, the edge of a word |
 
-The [reference](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md#what-an-expression-can-say) has all forms. A search reads each byte at most twice, whatever the expression is.
+The [reference](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md#what-an-expression-can-say) has all forms. The time of a search grows as the text does, whatever the expression is.
 
 ## Functions for regular expressions {#functions}
 

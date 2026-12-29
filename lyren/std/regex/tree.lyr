@@ -4,9 +4,9 @@
 // the expression that matches nothing but the empty text. A class of characters is a part
 // of a vec of ranges, in order and apart from one another.
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(diverge, effect, fail, state),
   failure.(oom),
   mem.(alloc, mut, provider, ref),
   num.(u32),
@@ -14,7 +14,17 @@ let env.core.(
   result.(err, ok),
   text.(str, string),
 )
-let env.std.(cmp.(equal, greater, less, ordering), vec)
+
+// What a function does that may ask a provider for more room.
+let {pub} grows : effect := (alloc, fail oom, state, diverge)
+
+// The same for one that may find a mistake in an expression.
+let {pub} reads : effect := (grows, fail problem)
+
+let {pub} push : a -> mut (vec a) -> () / grows :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 // The byte at which a text stops to be an expression, and why.
 let {pub} problem := (
@@ -132,7 +142,7 @@ let {pub} endless : u32 := 0xffffffff
 
 let {pub} highest : u32 := 0x10ffff
 
-let {pub} empty_in : provider -> forms -> tree / alloc, fail oom, state :=
+let {pub} empty_in : provider -> forms -> tree / grows :=
   | p takes -> (
     let t := mut (
       tree (
@@ -150,111 +160,88 @@ let {pub} empty_in : provider -> forms -> tree / alloc, fail oom, state :=
     t
   )
 
-let {pub} add : node -> mut tree -> u32 / alloc, fail oom, state :=
+let {pub} add : node -> mut tree -> u32 / grows :=
   | x t -> (
-    let n := vec.len t.nodes;
-    match vec.push x t.nodes with
-      | ok _  -> n
-      | err _ -> fail (oom ())
+    push x t.nodes;
+    vec.len t.nodes - 1
   )
 
-// Nothing as often as anyone likes is nothing, and so is anything no times.
-let {pub} repetition :
-  u32 -> u32 -> u32 -> bool -> mut tree -> u32 / alloc, fail oom, state :=
-  | 0 _ _ _ _         -> 0
-  | _ _ 0 _ _         -> 0
-  | n from to eager t -> add (repeat (n, from, to, eager)) t
-
-let {pub} put : u32 -> u32 -> mut tree -> () / alloc, fail oom, state :=
-  | from to t -> match vec.push (range (from := from, to := to)) t.members with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
+let {pub} put : u32 -> u32 -> mut (vec range) -> () / grows :=
+  | from to _ when to < from -> ()
+  | from to ranges           -> push (range (from := from, to := to)) ranges
 
 // A node for the members, or for all characters but these. Both cases of a letter below
 // 128 count if the expression asks for that.
-let {pub} class_of :
-  bool -> bool -> mut tree -> u32 / alloc, fail oom, state, diverge :=
-  | others any_case t -> (
+let {pub} class_of : bool -> bool -> mut tree -> u32 / grows :=
+  | others any_case t ->
     match any_case with
-      | true  -> both_cases 0 (vec.len t.members) t
-      | false -> ();
-    vec.sort_unstable by_start t.members;
-    let from := vec.len t.ranges;
-    match others with
-      | true  -> gaps 0 0 t
-      | false -> merged 0 t;
-    let to := vec.len t.ranges;
-    add (letters (from, to)) t
-  )
+      | true  -> both_cases (vec.len t.members) t.members
+      | false -> ()
+    let from := vec.len t.ranges
+    sort (vec.len t.members) 0 t.members
+    merge others 0 0 0 (vec.view t.members) t.ranges
+    vec.truncate 0 t.members
+    add (letters (from, vec.len t.ranges)) t
 
-let by_start : ref range -> ref range -> ordering :=
-  | x y when x.from < y.from -> less
-  | x y when x.from = y.from -> equal
-  | _ _ -> greater
+// Add the other case of the letters in the first n ranges.
+let both_cases : u32 -> mut (vec range) -> () / grows :=
+  | n xs when n - 1 < vec.len xs ->
+    let x := xs[n - 1]
+    put (greatest x.from 65 + 32) (least x.to 90 + 32) xs
+    put (greatest x.from 97 - 32) (greatest (least x.to 122) 96 - 32) xs
+    both_cases (n - 1) xs
+  | _ _ -> ()
 
-let both_cases : u32 -> u32 -> mut tree -> () / alloc, fail oom, state, diverge :=
-  | n stop t when n < stop ∧ n < vec.len t.members -> (
-    let (from := from, to := to) := t.members[n];
-    across (greatest from 65) (least to 90) 32 t;
-    across (greatest from 97) (least to 122) (0 - 32) t;
-    both_cases (n + 1) stop t
-  )
-  | _ _ _ -> ()
-
-let greatest : u32 -> u32 -> u32 :=
-  | x y when x < y -> y
-  | x _            -> x
+let {pub} greatest : u32 -> u32 -> u32 :=
+  | x y -> x ^ y ^ least x y
 
 let {pub} least : u32 -> u32 -> u32 :=
   | x y when x < y -> x
   | _ y            -> y
 
-let across : u32 -> u32 -> u32 -> mut tree -> () / alloc, fail oom, state :=
-  | from to _ _ when to < from -> ()
-  | from to way t              -> put (from + way) (to + way) t
-
-let gaps : u32 -> u32 -> mut tree -> () / alloc, fail oom, state, diverge :=
-  | n low t when n < vec.len t.members -> (
-    let (from := from, to := to) := t.members[n];
-    match low < from with
-      | true  -> keep low (from - 1) t
-      | false -> ();
-    gaps (n + 1) (greatest low (to + 1)) t
+// The sort of Shell, by the starts. That of env.std.vec would give each program some
+// thousand nodes more.
+let sort : u32 -> u32 -> mut (vec range) -> () / state, diverge :=
+  | gap n xs when n + gap < vec.len xs -> (
+    sink gap n (n + gap) xs;
+    sort gap (n + 1) xs
   )
-  | _ low t when low ≤ highest -> keep low highest t
-  | _ _ _ -> ()
+  | gap _ xs when 1 < gap -> sort (gap >> 2 | 1) 0 xs
+  | _ _ _                 -> ()
 
-let keep : u32 -> u32 -> mut tree -> () / alloc, fail oom, state :=
-  | from to t -> match vec.push (range (from := from, to := to)) t.ranges with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
+let sink : u32 -> u32 -> u32 -> mut (vec range) -> () / state, diverge :=
+  | gap n k xs when n < vec.len xs ∧ k < vec.len xs ∧ xs[k].from < xs[n].from ->
+    let lower := xs[k]
+    xs[k] := xs[n]
+    xs[n] := lower
+    sink gap (n - gap) n xs
+  | _ _ _ _ -> ()
 
-let merged : u32 -> mut tree -> () / alloc, fail oom, state, diverge :=
-  | n t when n < vec.len t.members -> (
-    let (from := from, to := to) := t.members[n];
-    let (after, end) := reach (n + 1) to t.members;
-    keep from end t;
-    merged after t
-  )
-  | _ _ -> ()
-
-// The first range that does not touch those before it, and where these end.
-let reach : u32 -> u32 -> ref (vec range) -> (u32, u32) / diverge :=
-  | n end xs when n < vec.len xs -> (
-    match xs[n].from ≤ end + 1 with
-      | true  -> reach (n + 1) (greatest end xs[n].to) xs
-      | false -> (n, end)
-  )
-  | n end _ -> (n, end)
+// Join the ranges from n on that touch. Those before have the characters from one up to a
+// stop. What is kept are the joined ranges, or the gaps between them.
+let merge : bool -> u32 -> u32 -> u32 -> slice range -> mut (vec range) -> () / grows :=
+  | others n from stop xs ranges when n < slice.len xs ∧ xs[n].from ≤ stop ->
+    merge others (n + 1) from (greatest stop (xs[n].to + 1)) xs ranges
+  | others n from stop xs ranges ->
+    let next := match slice.get n xs with
+      | some x -> x.from
+      | none   -> highest + 1
+    match others with
+      | true            -> put stop (next - 1) ranges
+      | _ when 0 < stop -> put from (stop - 1) ranges
+      | _               -> ()
+    match n < slice.len xs with
+      | true  -> merge others n next next xs ranges
+      | false -> ()
 
 // The number of the group with a name.
 let {pub} group_of : str -> ref (vec name) -> option u32 / diverge :=
-  | wanted names -> group_from_name 0 wanted names
+  | wanted names -> group_from 0 wanted names
 
-let group_from_name : u32 -> str -> ref (vec name) -> option u32 / diverge :=
+let group_from : u32 -> str -> ref (vec name) -> option u32 / diverge :=
   | n wanted names when n < vec.len names -> (
     match decide_bool (string.view names[n].text = wanted) with
       | true  -> some names[n].group
-      | false -> group_from_name (n + 1) wanted names
+      | false -> group_from (n + 1) wanted names
   )
   | _ _ _ -> none

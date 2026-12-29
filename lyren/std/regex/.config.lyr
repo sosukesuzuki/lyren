@@ -6,38 +6,64 @@ let classes := lib (name := "classes", deps := [tree])
 
 let syntax  := lib (name := "syntax",  deps := [classes, tree])
 
-let code    := lib (name := "code",    deps := [classes, tree])
+let code    := lib (name := "code",    deps := [tree])
 
 let flow    := lib (name := "flow",    deps := [code, tree])
 
-let states  := lib (name := "states",  deps := [code])
-
-let groups  := lib (name := "groups",  deps := [code, states])
-
 let hits    := lib (name := "hits",    deps := [tree])
 
-let regex   := lib (
-  name := "regex",
-  deps := [code, flow, groups, hits, states, syntax, tree],
+let table   := lib (name := "table")
+
+let states  := lib (name := "states", deps := [code, hits, table, tree])
+
+let groups  := lib (name := "groups", deps := [code, hits, states, table, tree])
+
+let sieve   := lib (name := "sieve",  deps := [code, table, tree])
+
+let sieve_plan := lib (
+  name := "sieve_plan",
+  deps := [code, groups, sieve, states, table, tree],
 )
+
+let search := lib (
+  name := "search",
+  deps := [code, groups, hits, sieve, sieve_plan, states, table, tree],
+)
+
+let sweep := lib (
+  name := "sweep",
+  deps := [code, groups, hits, search, sieve, sieve_plan, states, table, tree],
+)
+
+let regex := lib (
+  name := "regex",
+  deps := [code, flow, groups, hits, search, states, sweep, syntax, table, tree],
+)
+
+let program   := lib (name := "program", deps := [code, tree])
+
+let trials    := lib (name := "trials",  deps := [code, program, tree])
+
+let traits    := lib (name := "traits",  deps := [code, flow, tree])
 
 let backtrack := lib (
   name := "backtrack",
-  deps := [code, flow, hits, syntax, tree],
+  deps := [code, flow, hits, program, syntax, traits, tree, trials],
 )
 
-let pairs    := lib (name := "pairs",    deps := [code, states, tree])
+let pairs    := lib (name := "pairs",    deps := [code, states, table, tree])
 
-let together := lib (name := "together", deps := [pairs, regex])
+let together := lib (name := "together", deps := [pairs, regex, states, tree])
 
 let rows     := lib (name := "rows",     deps := [regex])
 
 let {pub} project := package (
   targets := [
-    tree, classes, syntax, code, flow, states, groups, hits, regex, backtrack, pairs,
-    together, rows,
+    tree, classes, syntax, code, flow, hits, table, states, groups, sieve, sieve_plan,
+    search, sweep, regex, program, trials, traits, backtrack, pairs, together, rows,
     suite (name := "spec",       deps := [regex]),
     suite (name := "forms_spec", deps := [rows]),
+    suite (name := "uses_spec",  deps := [rows]),
     suite (name := "ways_spec",  deps := [rows]),
     suite (name := "wrong_spec", deps := [regex]),
   ],

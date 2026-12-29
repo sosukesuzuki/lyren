@@ -1,0 +1,24 @@
+text	kind	source
+prose	files	lyren/.x/spec/[0-9]*.md
+japanese	files	site/guide/*.ja.md
+code	files	lyren/generate/[a-l]*.lyr
+script	files	*.js *.mjs
+page	files	lyren/.x/book/*.html
+access	lines	6000
+events	lines	8000
+records	lines	6000
+table	lines	16000
+dna	lines	16000
+addresses	lines	20000
+identifiers	lines	20000
+versions	lines	20000
+labels	lines	20000
+hosts	lines	20000
+instants	lines	20000
+paths	lines	20000
+urls	lines	20000
+passwords	lines	20000
+capitals	row	100
+equation	row	10000
+blanks	row	10000
+few_events	lines	100

@@ -1,0 +1,36 @@
+// Hashes of what env.std.regex says about a text, for replay.lyr and long.lyr.
+let env.core.(
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider),
+  num.(u32),
+  option.(none, option, some),
+  text.(str),
+)
+let env.pieces.(mixed, with_bytes, with_truth, with_words)
+let env.std.(regex, regex.(hit, regex), text.builder)
+
+let {pub} with_hit : u32 -> hit -> u32 :=
+  | sum found -> mixed (mixed sum found.from) found.to
+
+// The groups of each match, whole, occurs, split and replace.
+let {pub} uses :
+  provider -> str -> mut regex -> u32 / alloc, fail oom, state, diverge :=
+  | p text x ->
+    let page  := mut (builder.empty_in p)
+    let all   := each_match (regex.first text x) 0 text x
+    let asked := with_truth (with_truth all (regex.whole text x)) (regex.occurs text x)
+    regex.replace "<$1$$$0>" text x page
+    with_part (regex.split with_part asked text x) (builder.view page)
+
+let each_match :
+  option hit -> u32 -> str -> mut regex -> u32 / alloc, fail oom, state, diverge :=
+  | none sum _ _ -> sum
+  | (some found) sum text x ->
+    let more := with_words 0 sum (regex.groups_of found text x)
+    each_match (regex.after found text x) more text x
+
+let with_part : u32 -> str -> u32 / diverge :=
+  | sum part -> with_bytes 0 (mixed sum 256) (str.bytes part)
+
+let env.module := env.sums

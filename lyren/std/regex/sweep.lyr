@@ -1,0 +1,341 @@
+// env.std.regex.sweep: all matches of a text in one pass, see design.md.
+//
+// The machine for all matches never goes back, and no branch asks what it has found. It
+// writes its news into a row, and these become hits afterwards. One load has to wait for
+// the one before, so two machines share a block. The second one guesses its first state,
+// and most guesses are right a few bytes later.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32, u64),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(
+  regex.code.(append, class_at, nowhere, put, word, word_in),
+  regex.groups.(sharp, sharpen),
+  regex.hits.(hit,     no_hit),
+  regex.search.(first_from),
+  regex.sieve.(paid),
+  regex.sieve_plan.(planned),
+  regex.states.(begin,     learned, maker,   part_of, parts,     regex),
+  regex.table.(allowed_at, blurred, for_all, idle,    singly_at, unknown),
+  regex.tree.(greatest, grows, least, push),
+)
+
+// A state in front of an offset. Its ways began at from, and their match so far ends at
+// to.
+let place := (
+  here : u32,
+  at   : u32,
+  from : u32,
+  to   : u32
+)
+
+// Give every match from an offset on to step, with what it has made of those before.
+let {pub} each :
+  (b -> hit -> b / e) -> b -> u32 -> bytes -> mut regex ->
+    b / alloc, fail oom, state, diverge, e :=
+  | _ made at data _ when slice.len data < at -> made
+  | step made at data x ->
+    let (first, next) := batch at data x
+    let more := among step made first x
+    each step more next data x
+
+let among : (b -> hit -> b / e) -> b -> u32 -> ref regex -> b / diverge, e :=
+  | step made n x when 0 < vec.len x.inside ->
+    over step made n (vec.view x.inside[0].found)
+  | _ made _ _ -> made
+
+let over : (b -> hit -> b / e) -> b -> u32 -> slice hit -> b / diverge, e :=
+  | step made n found when n < slice.len found ->
+    over step (step made found[n]) (n + 1) found
+  | _ made _ _ -> made
+
+// A hit of the last batch, or no_hit behind them.
+let {pub} hit_at : u32 -> ref regex -> hit :=
+  | n x when 0 < vec.len x.inside -> hit_in n x.inside[0].found
+  | _ _ -> no_hit
+
+let hit_in : u32 -> ref (vec hit) -> hit :=
+  | n found when n < vec.len found -> found[n]
+  | _ _ -> no_hit
+
+// Find some matches from an offset on. The answer is the number of the first one among
+// the hits, and the offset for the next batch.
+//
+// All searches of a text may read it once for each step of the expression. That is enough
+// unless a loop looks ahead, and from then on the machine goes over the rest in one pass
+// whatever the plan is.
+let {pub} batch : u32 -> bytes -> mut regex -> (u32, u32) / grows :=
+  | at data x when 0 < vec.len x.inside ->
+    let (last, steps) := opened at x.inside[0]
+    match at with
+      | 0 ->
+        let all := u64 (steps + 8) * u64 (slice.len data)
+        put singly_at 0 x.table
+        put allowed_at (u32 (all & 0xffffffff) | 0 - least (u32 (all >> 32)) 1) x.table
+      | _ -> ()
+    let plan  := planned at data x
+    let sieve := least plan (word_in allowed_at x.table)
+    (
+      match greatest sieve (against at x.table) with
+        | 0 ->
+          let (size, next, long) := swept (begin for_all at data x) at last data x
+          settled size at next long last data x
+        | _ -> (0, searched 16 at last data x)
+    )
+  | _ _ _ -> (0, nowhere)
+
+// The states of a sweep have the ways of all matches that overlap, so they can be far
+// more than those of one search. It gives up at a table of so many words.
+let most_swept : u32 := 32768
+
+// 0 if a sweep is the way to go from an offset on, or the only one that is left.
+let against : u32 -> ref (vec u32) -> u32 :=
+  | at table when word_in singly_at table ≤ at ∧ vec.len table < most_swept -> 0
+  | _ table -> word_in allowed_at table
+
+// What a sweep has given up goes match by match, and so does a long stretch that needs a
+// trace, since that would keep all its matches.
+let settled :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut regex -> (u32, u32) / grows :=
+  | size at next long last data x ->
+    match against at x.table with
+      | 0 -> put singly_at (long * next) x.table
+      | _ -> put singly_at nowhere x.table
+    match against at x.table with
+      | left when 0 < left ∧ 0 < vec.len x.inside ->
+        let _ := opened at x.inside[0]
+        (0, searched 16 at last data x)
+      | _ ->
+        settle 0 size last data x
+        (size, next)
+
+// Forget the hits. The answer is where the last one has ended if it is one of this text,
+// and how many steps the expression has.
+let opened : u32 -> mut parts -> (u32, u32) / state :=
+  | at p ->
+    let last := hit_in (least at 1 * vec.len p.found - 1) p.found
+    vec.truncate 0 p.found
+    vec.truncate 0 p.later
+    (last.to, vec.len p.maker.code.steps)
+
+// Behind a sieve the machine stops at each match.
+let searched : u32 -> u32 -> u32 -> bytes -> mut regex -> u32 / grows :=
+  | 0 at _ _ _ -> at
+  | left at last data x -> match first_from at data x with
+    | one when one.to = nowhere -> nowhere
+    | one ->
+      searched (left - 1) (greatest one.to (one.from + 1)) (give one last x) data x
+
+// Keep a match, and say where it ends. An empty one right at the end of the one before
+// does not count.
+let give : hit -> u32 -> mut regex -> u32 / grows :=
+  | one last x when 0 < (one.to ^ last) ∧ 0 < vec.len x.inside ->
+    push one x.inside[0].found
+    one.to
+  | _ last _ -> last
+
+// The answer is how many hits have to be gone over once more, all or none, the offset for
+// the next sweep, and 1 if a long stretch needs a trace.
+let swept : u32 -> u32 -> u32 -> bytes -> mut regex -> (u32, u32, u32) / grows :=
+  | here at last data x when 0 < vec.len x.inside ->
+    blocks (
+      place (here := here, at := at, from := at, to := nowhere)
+    ) true at last data x.inside[0] x.table
+  | _ _ _ _ _ -> (0, nowhere, 0)
+
+// Put the matches that a trace has left, and those for the hits from n on, behind all
+// hits.
+let settle : u32 -> u32 -> u32 -> bytes -> mut regex -> () / grows :=
+  | n size last data x -> match sharp x with
+    | one when one.to < nowhere -> settle n size (give one last x) data x
+    | _ when n = size           -> ()
+    | _ ->
+      let one := match hit_at n x with
+        | one when one.to = blurred -> sharpen for_all one.from data x
+        | one -> one
+      settle (n + 1) size (give one last x) data x
+
+// Take some blocks, and more until one has a hit. If the block before was not known to
+// its end, this one is unlikely to be.
+let blocks :
+  place -> bool -> u32 -> u32 -> bytes -> mut parts -> mut (vec u32) ->
+    (u32, u32, u32) / grows :=
+  | s known start last data p table
+    when s.at ≤ slice.len data
+      ∧ (s.at - start < 2048 ∨ (vec.len p.found = 0))
+      ∧ against start table < 1 ->
+        widen (least 1023 (slice.len data - s.at)) (vec.view p.maker.code.classes) p.row
+        let here := ready 2 s.here s.at data p.maker table
+        let u    := block (
+          place (here := here, at := s.at, from := s.from, to := s.to)
+        ) known (rest_of s.at data) (vec.view table) p.row p.found
+        let t := match u.here & idle with
+          | 0 -> u
+          | _ -> (
+            keep u p.found;
+            place (..u, from := u.at, to := nowhere)
+          )
+        blocks t (255 < u.at - s.at) start last data p table
+  | s _ start last _ p table ->
+    paid 0 (s.from - start) 0 table
+    let size := rough 0 last (vec.view p.found)
+    (size, s.from, far size s.from p.found)
+
+// 1 if one of the first n hits is blurred and starts more than 256 bytes in front of the
+// next one.
+let far : u32 -> u32 -> ref (vec hit) -> u32 :=
+  | 0 _ _ -> 0
+  | n next found -> match hit_in (n - 1) found with
+    | one when (one.to = blurred) ∧ 256 < next - one.from -> 1
+    | one -> far (n - 1) one.from found
+
+// The number of all hits if one from n on is blurred or ends where the last batch did, or
+// 0.
+let rough : u32 -> u32 -> slice hit -> u32 / diverge :=
+  | n last found when n < slice.len found -> (
+    match found[n].to with
+      | to when (to = last) ∨ (to = blurred) -> slice.len found
+      | _                                    -> rough (n + 1) last found
+  )
+  | _ _ _ -> 0
+
+let keep : place -> mut (vec hit) -> () / grows :=
+  | s _ when s.to = nowhere -> ()
+  | s found                 -> push (hit (from := s.from, to := s.to)) found
+
+// Let the row have more than some words. Any will do.
+let widen : u32 -> slice u32 -> mut (vec u32) -> () / grows :=
+  | size any row when vec.len row ≤ size -> (
+    append (part_of 0 256 any) row;
+    widen size any row
+  )
+  | _ _ _ -> ()
+
+// Make the entries of a state for the first bytes of so many parts, the first one last.
+let ready : u32 -> u32 -> u32 -> bytes -> mut maker -> mut (vec u32) -> u32 / grows :=
+  | 0 here _ _ _ _ -> here
+  | n here at data m table ->
+    let first := at + 256 * (n - 1)
+    match word_in (here + class_at first data (vec.view table)) table with
+      | entry when entry = unknown ->
+        ready (n - 1) (learned here first data m table) at data m table
+      | _                          -> ready (n - 1) here at data m table
+
+let rest_of : u32 -> bytes -> bytes :=
+  | at data when at ≤ slice.len data -> data[at..slice.len data]
+  | _ data -> data
+
+// The row has three parts. The first is for the machine that goes alone.
+let block :
+  place -> bool -> bytes -> slice u32 -> mut (vec u32) -> mut (vec hit) ->
+    place / grows :=
+  | s true rest table row found when 512 ≤ slice.len rest ∧ 1024 ≤ vec.len row ->
+    let n : u32 := 0
+    let (a, b, i, j) := abreast n s.here s.here 256 512 rest table row[n..n + 1024]
+    part s b 512 j (part s a 256 i s rest table row found) rest table row found
+  | s _ rest table row found -> part s unknown 256 0 s rest table row found
+
+// Each machine has a state and a place in the row. It writes eight times the offset and
+// the news there, and goes on to the next place if it has any.
+let abreast :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> slice u32 -> mut (slice u32 1024) ->
+    (u32, u32, u32, u32) / state, diverge :=
+  | n a b i j rest table row
+    when n < 256 ∧ n + 256 < slice.len rest ∧ 256 ≤ slice.len table -> (
+      match a + table[u32 rest[n]] with
+        | x when x < slice.len table -> (
+          let a := table[x];
+          match b + table[u32 rest[n + 256]] with
+            | y when y < slice.len table ->
+              let b := table[y]
+              row[i & 1023] := 8 * n + (a & 7)
+              let i := i + has_news a
+              row[j & 1023] := 8 * n + (b & 7)
+              abreast (n + 1) a b i (j + has_news b) rest table row
+            | _                          -> (unknown, unknown, 0, 0)
+        )
+        | _                          -> (unknown, unknown, 0, 0)
+    )
+  | _ a b i j _ _ _ -> (a, b, i, j)
+
+// 1 if a state has one of the three news that make hits, and else 0.
+let has_news : u32 -> u32 :=
+  | here -> (here & 7) + 7 >> 3
+
+// Go on with the half of a block that ends at an offset in it, where its news start in
+// the row. The machine for it has guessed the state with which the block starts, and has
+// come to another one and to a place of the row. From where the guess is right, all that
+// is right too.
+let part :
+  place -> u32 -> u32 -> u32 -> place -> bytes -> slice u32 -> mut (vec u32) ->
+    mut (vec hit) -> place / grows :=
+  | start end stop last s rest table row found when s.at + 256 = start.at + stop ->
+    let own := rest_of (stop - 256) rest
+    let (size, first) := meet s.here (start.here | end & 0x40000000) 0 stop own table
+    let (here, n, count) := alone s.here 0 0 (
+      least size (slice.len own + 1)
+    ) own table row
+    let so_far := read s.at s.from s.to 0 (part_of 0 count (vec.view row)) found
+    (
+      match size with
+        | _ when size < 256 ->
+          let all := read s.at so_far.from so_far.to 0 (
+            part_of first last (vec.view row)
+          ) found
+          place (here := end, at := s.at + 256, from := all.from, to := all.to)
+        | _ ->
+          place (here := here, at := s.at + n, from := so_far.from, to := so_far.to)
+    )
+  | _ _ _ _ s _ _ _ _ -> s
+
+// Behind how many bytes the right state and a guess are the same, or 256 if that takes
+// long, and where the news of the guess go on then.
+let meet : u32 -> u32 -> u32 -> u32 -> bytes -> slice u32 -> (u32, u32) / diverge :=
+  | here guess n _ _ _ when 0x3fffffff < (here | guess) ∨ (n = 48) -> (256, 0)
+  | here guess n first _ _ when here = guess -> (n, first)
+  | here guess n first own table ->
+    let class := class_at n own table
+    let next  := word (guess + class) table
+    meet (word (here + class) table) next (n + 1) (first + has_news next) own table
+
+// One machine for the bytes from n up to a size, or for as many as have known entries.
+let alone :
+  u32 -> u32 -> u32 -> u32 -> bytes -> slice u32 -> mut (vec u32) ->
+    (u32, u32, u32) / state, diverge :=
+  | here n count size own table row when n < size ∧ count < vec.len row -> (
+    match word (here + class_at n own table) table with
+      | 0x7fffffff -> (here, n, count)
+      | next ->
+        row[count] := 8 * n + (next & 7)
+        alone next (n + 1) (count + has_news next) size own table row
+  )
+  | here n count _ _ _ _ -> (here, n, count)
+
+// Make hits of some news from number n on, and give the match that has not ended yet.
+// Where new ways begin, the match of those before is over. table.lyr says what the
+// numbers mean.
+let read : u32 -> u32 -> u32 -> u32 -> slice u32 -> mut (vec hit) -> hit / grows :=
+  | base from to n news found when n < slice.len news -> (
+    let at := base + (news[n] >> 3);
+    match news[n] & 7 with
+      | 2   -> read base from at (n + 1) news found
+      | 4   -> read base from blurred (n + 1) news found
+      | one ->
+        let (end, next) := match one with
+          | 1 -> (to,      nowhere)
+          | 3 -> (at,      nowhere)
+          | 5 -> (blurred, nowhere)
+          | _ -> (to, at)
+        match end with
+          | 0xffffffff -> read base at next (n + 1) news found
+          | _ -> match vec.push (hit (from := from, to := end)) found with
+            | ok _  -> read base at next (n + 1) news found
+            | err _ -> fail (oom ())
+  )
+  | _ from to _ _ _ -> hit (from := from, to := to)

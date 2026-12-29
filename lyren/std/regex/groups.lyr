@@ -1,219 +1,249 @@
-// env.std.regex.groups: what the groups of a match have found, see README.md.
+// env.std.regex.groups: what the groups of a match have found, see design.md.
 //
-// The machine that goes backward leaves its states behind. They say at each place which
-// steps lead to the end of the match, so one walk forward can take the first way of all
-// and never comes back over a byte.
+// A traced machine goes through the match and leaves a trail: for each byte at which a
+// way passed a note or got another number, the offset and the place of the paths. From
+// the end these lead back to the start along the one way that won.
 let env.core.(
   array.(slice, vec),
-  bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail, state),
-  failure.(oom),
-  mem.(alloc, mut, provider, ref),
+  bool.(bool, false, true),
+  effect.(diverge, state),
+  mem.(mut, ref),
   num.(u32),
   option.(some),
   text.(bytes),
 )
 let env.std.(
   regex.code.(
-    accepts, class_of, code, done, fork, holds, kind_at, kind_before, note, pass, push,
-    step_at, take
+    append, class_at, code, done, fill, note, nowhere, overwrite, put, step, step_at,
+    take, word, word_in
   ),
+  regex.hits.(hit, no_hit),
   regex.states.(
-    begin_back, class_before, finished, has_step, is_new, machine, matched, nowhere,
-    settle, step_back, tick
+    anew, begin, in_table, is_full, learned, part_of, parts, regex, started, words_of
   ),
-  vec,
+  regex.table.(
+    began, ended, for_ends, idle, places_at, states_at, traced, traced_at, width_at
+  ),
+  regex.tree.(grows, push),
 )
 
-// trail has the states from the end of the match to its start. notes are the starts and
-// ends that the way has passed at a place.
-let {pub} walk := (
-  trail : vec u32,
-  notes : vec u32
-)
+// Put the starts and ends of the groups of the match between two offsets into the table.
+// A group that took no part has nowhere for both, and so has every group if no match is
+// there.
+let {pub} find : u32 -> u32 -> bytes -> mut regex -> () / grows :=
+  | from to data x ->
+    overwrite (word_in places_at x.table) (word_in states_at x.table) nowhere x.table
+    match trace (traced + for_ends) from to data x with
+      | end when end = to -> keep_match from to x.table
+      | _                 -> ()
 
-let {pub} walk_in : provider -> walk :=
-  | p -> walk (trail := vec.empty_in p (), notes := vec.empty_in p ())
-
-// Put the starts and ends of so many groups of the match between two offsets into
-// places. A group that took no part has nowhere for both, and so has every group if no
-// match is there.
-let {pub} fill :
-  u32 -> u32 -> u32 -> bytes -> mut machine -> mut walk -> mut (vec u32) ->
-    () / alloc, fail oom, state, diverge :=
-  | count from to data m w places -> (
-    clear count places;
-    keep 0 from places;
-    keep 1 to   places;
-    let (n, at) := only_way m.code.entry from to data m.code places;
-    let all := match step_at n m.code with
-      | fork _ -> choose n at to data m w places
-      | _      -> decide_bool ((n = 0) ∧ (at = to));
-    match all with
-      | true  -> ()
-      | false -> clear count places
-  )
-
-let clear : u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
-  | count places -> (
-    vec.truncate 0 places;
-    vec.grow (2 * count) (| (_ : u32) -> nowhere) places
-  )
-
-// Go on from a step up to the end of the match or to the first fork that needs more than
-// the next byte: that step and its offset. Where a byte or an edge does not fit it is a
-// step that takes a byte.
-let only_way :
-  u32 -> u32 -> u32 -> bytes -> ref code -> mut (vec u32) ->
-    (u32, u32) / state, diverge :=
-  | n at to data c places -> match step_at n c with
-    | take (bytes, next) when at < to ∧ takes bytes at data c ->
-      only_way next (at + 1) to data c places
-    | note (slot, next)    -> (
-      keep slot at places;
-      only_way next at to data c places
-    )
-    | pass (edge, next)    -> (
-      match holds edge (kind_before at data c, kind_at at data c) with
-        | true  -> only_way next at to data c places
-        | false -> (n, nowhere)
-    )
-    | fork (first, second) -> (
-      match (next_at first at to data c, next_at second at to data c) with
-        | (fits, stuck) -> only_way first  at to data c places
-        | (stuck, fits) -> only_way second at to data c places
-        | _             -> (n, at)
-    )
-    | _                    -> (n, at)
-
-// What the next byte, or the end of the match, says of a way: it goes on over it, it does
-// not, or another fork comes first.
-let outlook := (
-  | fits
-  | stuck
-  | open
-)
-
-let next_at : u32 -> u32 -> u32 -> bytes -> ref code -> outlook / diverge :=
-  | n at to data c -> match step_at n c with
-    | done when at = to -> fits
-    | take (bytes, _) when at < to ∧ takes bytes at data c -> fits
-    | note (_, next) -> next_at next at to data c
-    | pass (edge, next) when holds edge (kind_before at data c, kind_at at data c) ->
-      next_at next at to data c
-    | fork _ -> open
-    | _      -> stuck
-
-let takes : u32 -> u32 -> bytes -> ref code -> bool :=
-  | bytes at data c when at < slice.len data -> accepts bytes (class_of data[at] c) c
-  | _ _ _ _ -> false
-
-// Go on from a fork. The machine that comes back from the end of the match tells which
-// way leads there. The answer is whether one does.
-let choose :
-  u32 -> u32 -> u32 -> bytes -> mut machine -> mut walk -> mut (vec u32) ->
-    bool / alloc, fail oom, state, diverge :=
-  | n at to data m w places -> (
-    vec.truncate 0 w.trail;
-    let end := begin_back to data m;
-    push end w.trail;
-    let all := match leave at to end data m w with
-      | true  -> follow n at to data m w places
-      | false -> false;
-    settle m;
-    all
-  )
-
-// Whether the machine comes from the end back to an offset.
-let leave :
-  u32 -> u32 -> u32 -> bytes -> mut machine -> mut walk ->
-    bool / alloc, fail oom, state, diverge :=
-  | from at here data m w when from < at -> (
-    let class := class_before at data m.code;
-    match step_back false here class m with
-      | next when next < matched  -> (
-        push next w.trail;
-        leave from (at - 1) next data m w
-      )
-      | next when next < finished -> (
-        push (next - matched) w.trail;
-        leave from (at - 1) (next - matched) data m w
-      )
-      | _                         -> false
-  )
-  | _ _ _ _ _ _ -> true
-
-let follow :
-  u32 -> u32 -> u32 -> bytes -> mut machine -> mut walk -> mut (vec u32) ->
-    bool / alloc, fail oom, state, diverge :=
-  | n at to data m w places -> (
-    let sides := (kind_before at data m.code, kind_at at data m.code);
-    let here  := match to - at with
-      | back when back < vec.len w.trail -> w.trail[back]
-      | _                                -> 0;
-    tick m;
-    vec.truncate 0 m.todo;
-    vec.truncate 0 w.notes;
-    let stop := seek n sides here m w;
-    keep_notes 0 at w.notes places;
-    match step_at stop m.code with
-      | take (_, next) when at < to -> (
-        let (n, at) := only_way next (at + 1) to data m.code places;
-        match step_at n m.code with
-          | fork _ -> follow n at to data m w places
-          | _      -> decide_bool ((n = 0) ∧ (at = to))
-      )
-      | _                           -> decide_bool ((stop = 0) ∧ (at = to))
-  )
-
-// The step at which the first way from here waits for the next byte, 0 at the end, or
-// nowhere if there is no way. todo has the second way of each fork and how many notes
-// there were in front of it.
-let seek :
-  u32 -> (u32, u32) -> u32 -> mut machine -> mut walk ->
-    u32 / alloc, fail oom, state, diverge :=
-  | n sides here m w -> match is_new n m with
-    | false -> other_way sides here m w
-    | true  -> match step_at n m.code with
-      | fork (first, second) -> (
-        push second m.todo;
-        push (vec.len w.notes) m.todo;
-        seek first sides here m w
-      )
-      | note (slot, next)    -> (
-        push slot w.notes;
-        seek next sides here m w
-      )
-      | pass (edge, next)    -> (
-        match holds edge sides with
-          | true  -> seek next sides here m w
-          | false -> other_way sides here m w
-      )
-      | _ -> match has_step here n m with
-        | true  -> n
-        | false -> other_way sides here m w
-
-let other_way :
-  (u32, u32) -> u32 -> mut machine -> mut walk ->
-    u32 / alloc, fail oom, state, diverge :=
-  | sides here m w -> match (vec.pop m.todo, vec.pop m.todo) with
-    | (some notes, some n) -> (
-      vec.truncate notes w.notes;
-      seek n sides here m w
-    )
-    | _                    -> nowhere
-
-let keep_notes : u32 -> u32 -> ref (vec u32) -> mut (vec u32) -> () / state, diverge :=
-  | n at notes places when n < vec.len notes -> (
-    let slot := notes[n];
-    keep slot at places;
-    keep_notes (n + 1) at notes places
+// The same for a match that a search has just found. The text has nothing to add if there
+// are no groups, or if all matches go one way.
+let {pub} fill_in : u32 -> u32 -> bytes -> mut regex -> () / grows :=
+  | from to _ x when word_in states_at x.table = word_in places_at x.table + 2 ->
+    keep_match from to x.table
+  | from to data x when 0 < vec.len x.inside -> (
+    match straight from x.inside[0].maker.code x.table with
+      | end when end = to -> keep_match from to x.table
+      | _                 -> find from to data x
   )
   | _ _ _ _ -> ()
 
-let keep : u32 -> u32 -> mut (vec u32) -> () / state :=
-  | slot at places when slot < vec.len places -> (
-    places[slot] := at;
-    ()
+let keep_match : u32 -> u32 -> mut (vec u32) -> () / state :=
+  | from to table ->
+    let places := word_in places_at table
+    put places from table
+    put (places + 1) to table
+
+// Where a match from an offset ends if all matches go one way without an edge, and else
+// nowhere. The notes on that way go into the table.
+let {pub} straight : u32 -> ref code -> mut (vec u32) -> u32 / state, diverge :=
+  | at c table -> go_straight c.entry at (vec.view c.steps) table
+
+let go_straight : u32 -> u32 -> slice step -> mut (vec u32) -> u32 / state, diverge :=
+  | n at steps table -> match step_at n steps with
+    | take (_, next)    -> go_straight next (at + 1) steps table
+    | note (slot, next) ->
+      put (word_in places_at table + slot) at table
+      go_straight next at steps table
+    | done -> at
+    | _    -> nowhere
+
+// Tell the matches that a search in a mode has seen from an offset on, up to where all
+// its ways are new ones. The answer is the first of them, and sharp gives the later ones.
+let {pub} sharpen : u32 -> u32 -> bytes -> mut regex -> hit / grows :=
+  | mode from data x ->
+    let _ := trace (traced + mode) from (slice.len data) data x
+    sharp x
+
+let {pub} sharp : mut regex -> hit / state :=
+  | x when 0 < vec.len x.inside -> popped x.inside[0].later
+  | _                           -> no_hit
+
+let popped : mut (vec u32) -> hit / state :=
+  | later -> match (vec.pop later, vec.pop later) with
+    | (some from, some to) -> hit (from := from, to := to)
+    | _                    -> no_hit
+
+// Go forward from one offset up to another at most, and then back. The answer is the
+// offset of the last byte, or nowhere if a way had to end there and none has.
+let trace : u32 -> u32 -> u32 -> bytes -> mut regex -> u32 / grows :=
+  | mode from last data x when from ≤ last ∧ last ≤ slice.len data -> (
+    let start := begin mode from data x;
+    match 0 < vec.len x.inside with
+      | true  -> there_and_back mode start from last data x.inside[0] x.table
+      | false -> nowhere
   )
-  | _ _ _ -> ()
+  | _ _ _ _ _ -> nowhere
+
+let there_and_back :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut parts -> mut (vec u32) -> u32 / grows :=
+  | mode start from last data p table ->
+    vec.truncate 0 p.stops
+    vec.truncate 0 p.later
+    match forward start from 0 from last data p table with
+      | (next, at, _)
+        when (mode = traced + for_ends) ∧ ((next & ended = 0) ∨ at < last) -> nowhere
+      | (_, at, size) ->
+        put traced_at at table
+        back mode 0 size from data p table
+        at
+
+// Leave a trail up to the byte at an offset, or to the one behind which no older way is
+// left. It has two words for a byte: its offset and the place of its entry. The answer is
+// the last entry, its offset and the size of the trail.
+let forward :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut parts -> mut (vec u32) ->
+    (u32, u32, u32) / grows :=
+  | here at size from last data p table when vec.len p.trail < size + 8 ->
+    let size := pause (500 + 8 * vec.len p.stops < size) here at size p table
+    vec.truncate size p.trail
+    fill (size + 32) 0 p.trail
+    forward here at size from last data p table
+  | here at size from last data p table ->
+    let (here, at, size) := leave here at size last data (vec.view table) p.trail
+    let place := here + class_at at data (vec.view table)
+    match word_in place table with
+      | 0x7fffffff ->
+        let full := is_full (vec.len p.maker.next) table
+        let size := pause full here at size p table
+        forward (learned here at data p.maker table) at size from last data p table
+      | next ->
+        put size at p.trail
+        put (size + 1) place p.trail
+        match at with
+          | _ when (at = last) ∨ 0 < next & idle ∨ 0 < next & began ∧ from < at -> (
+            next,
+            at,
+            size + 2
+          )
+          | _ -> forward next (at + 1) (size + 2) from last data p table
+
+let leave :
+  u32 -> u32 -> u32 -> u32 -> bytes -> slice u32 -> mut (vec u32) ->
+    (u32, u32, u32) / state, diverge :=
+  | here at size last data table trail when last ≤ slice.len data ->
+    left here at size data[0..last] table trail[0..vec.len trail]
+  | here at size _ _ _ _ -> (here, at, size)
+
+// The same for as long as the entries are known, the older ways go on and the trail has
+// room for one more byte. One whose paths tell nothing leaves no trail.
+let left :
+  u32 -> u32 -> u32 -> bytes -> slice u32 -> mut (slice u32) ->
+    (u32, u32, u32) / state, diverge :=
+  | here at size data table trail when at < slice.len data ∧ 256 ≤ slice.len table -> (
+    match here + table[u32 data[at]] with
+      | place when place < slice.len table -> (
+        match table[place] with
+          | next when (next = here) ∧ (next & 13 = 0) ->
+            left here (at + 1) size data table trail
+          | next when (next & 9 = 0) ∧ size < 0x7ffffff0 ∧ size + 3 < slice.len trail ->
+            trail[size] := at
+            trail[size + 1] := place
+            let more := next >> 1 & 2
+            left next (at + 1) (size + more) data table trail
+          | _ -> (here, at, size)
+      )
+      | _                                  -> (here, at, size)
+  )
+  | here at size _ _ _ -> (here, at, size)
+
+// A full table takes the paths with it, so the trail starts anew then, as a long one
+// does. One is long at eight times the stops, so both grow as the root of the text. The
+// state and its offset become a stop, from which the way can be gone once more.
+let pause : bool -> u32 -> u32 -> u32 -> mut parts -> mut (vec u32) -> u32 / grows :=
+  | false _ _ size _ _  -> size
+  | _ here at _ p table ->
+    let words := words_of here (vec.view table)
+    append words p.stops
+    push (slice.len words) p.stops
+    push at p.stops
+    0
+
+// Follow a way back along a trail of a size, and then along those in front of each stop.
+let back :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut parts -> mut (vec u32) -> () / grows :=
+  | mode way size from data p table ->
+    let trail := part_of 0 size (vec.view p.trail)
+    let way   := unwound size (2 * way + 1) 0 (
+      word_in places_at table
+    ) (word_in width_at table) trail p.later table
+    match last_stop (vec.view p.stops) with
+      | (_, _, 0xffffffff) -> ()
+      | (first, _, at)     ->
+        vec.truncate first p.stops
+        back mode way (repeat mode from at data p table) from data p table
+
+// Where the words of the last stop start and end, and its offset.
+let last_stop : slice u32 -> (u32, u32, u32) :=
+  | stops ->
+    let end := slice.len stops - 2
+    (end - word end stops, end, word (end + 1) stops)
+
+// Leave the trail from the last stop, or from the start, up to an offset.
+let repeat : u32 -> u32 -> u32 -> bytes -> mut parts -> mut (vec u32) -> u32 / grows :=
+  | mode from to data p table ->
+    let (here, at) := match last_stop (vec.view p.stops) with
+      | (_, _, 0xffffffff) -> (
+        started mode (
+          class_at (from - 1) data (vec.view p.maker.code.classes)
+        ) p.maker table,
+        from
+      )
+      | (first, end, at)   ->
+        vec.truncate 0 p.maker.next
+        append (part_of first end (vec.view p.stops)) p.maker.next
+        (
+          match is_full (vec.len p.maker.next) table with
+            | true  -> (anew     p.maker table, at)
+            | false -> (in_table p.maker table, at)
+        )
+    match at < to with
+      | true  -> (
+        let (_, _, size) := forward here at 0 from (to - 1) data p table;
+        size
+      )
+      | false -> 0
+
+// Go back along a path at an offset, and then along the first n words of the trail. The
+// note that is met first is the last one of its slot. Notes 0 and 1 are those of a match,
+// and an empty one where the trace has stopped belongs to the ways that begin there.
+let unwound :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut (vec u32) -> mut (vec u32) ->
+    u32 / grows :=
+  | n path at places width trail later table when path & 1 = 0 ->
+    match word_in (path >> 1) table with
+      | slot when 1 < slot -> (
+        match word_in (places + slot) table with
+          | 0xffffffff -> put (places + slot) at table
+          | _          -> ()
+      )
+      | 0 when at = word_in traced_at table -> vec.truncate 0 later
+      | _                                   -> push at later
+    unwound n (word_in ((path >> 1) + 1) table) at places width trail later table
+  | n path _ places width trail later table when 0 < n ->
+    let paths := word_in (word (n - 1) trail + width) table
+    unwound (n - 2) (
+      word_in (paths + (path >> 1)) table
+    ) (word (n - 2) trail) places width trail later table
+  | _ path _ _ _ _ _ _ -> path >> 1

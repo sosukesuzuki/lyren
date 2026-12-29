@@ -1,0 +1,100 @@
+// The storage and the time of the engine that goes back, beside its steps. The numbers
+// follow from the texts.
+let env.core.(
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, provider),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  io.(println),
+  regex.backtrack,
+  regex.backtrack.(expression, hit, out_of_steps, problem),
+  text.builder,
+  text.builder.(builder),
+)
+
+let r  := arena 400000000
+
+let r1 := arena 100000
+
+let r2 := arena 1000000
+
+let r3 := arena 20000
+
+let r4 := arena 20000
+
+let r5 := arena 20000
+
+let r6 := arena 100000
+
+let main :=
+  | () ->
+    let page := mut (builder.empty_in r)
+    // Many steps for a byte, but no way twice. That needs no memory.
+    added 4000 "word " page
+    over r1 ".{0,80}needle" (builder.view page)
+    // The pile doubles, and a search goes on behind one for which that was refused.
+    builder.clear page
+    added 100000 "a" page
+    over r2 raw "\w+" (builder.view page)
+    over r3 raw "\w+" (builder.view page)
+    // A memory would help here, and there is no room for it.
+    builder.clear page
+    added 10000 "aaaaaaaaa " page
+    over r4 "(?:a|a)*b|(?:c|c){40}" (builder.view page)
+    // An expression of many steps and classes does without its moves.
+    over r5 "(?:monday|tuesday|wednesday|friday|march|july){1,3}" "fridaymarch"
+    // A memory for a few digits leaves the arena to the page.
+    builder.clear page
+    builder.add "123456789012345678 " page
+    added 4000 "word " page
+    let few  := mut (backtrack.parse_in r6 raw "(?:\d+,?)+%|#.{0,30}")
+    let copy := mut (builder.empty_in r6)
+    backtrack.replace 10000000 "" (builder.view page) few copy
+    println "a page of ${str.len (builder.view copy)} bytes"
+    // One long match leaves a long pile. No later search may go over all of it.
+    builder.clear page
+    added 2000000 "a" page
+    lines 6000 page
+    over r raw "\w+" (builder.view page)
+    // Loops within loops, in front of many steps with many classes.
+    builder.clear page
+    added 60 "(?:" page
+    added 60 "a)*" page
+    builder.add
+      "(?:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789bcdefghijklmnopqrstuvwxyz){1000}" page
+    let x := mut (backtrack.parse_in r (builder.view page))
+    println "a long expression: ${counted "abc" x}"
+
+let added : u32 -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | n part page -> (
+    builder.add part page;
+    added (n - 1) part page
+  )
+
+let over :
+  provider -> str -> str ->
+    () / alloc, fail oom, fail out_of_steps, fail problem, log, state, diverge :=
+  | p form text ->
+    let x := mut (backtrack.parse_in p form)
+    println "${form}: ${counted text x}, then ${counted "aab" x}"
+
+let lines : u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | 0 _    -> ()
+  | n page ->
+    builder.add "\n" page
+    added 110 "aaaaaaaaaa" page
+    lines (n - 1) page
+
+let counted :
+  str -> mut expression -> string / alloc, fail out_of_steps, state, diverge :=
+  | text x -> match with (attempt oom) (backtrack.fold 400000000 one_more 0 text x) with
+    | ok n  -> "${n} matches"
+    | err _ -> "refused"
+
+let one_more : u32 -> hit -> u32 :=
+  | n _ -> n + 1

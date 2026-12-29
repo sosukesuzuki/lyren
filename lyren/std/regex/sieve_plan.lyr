@@ -1,0 +1,276 @@
+// env.std.regex.sieve_plan: choose the window and the probes of a sieve, see design.md.
+//
+// A cut is a step that each match goes through. The steps stand from the last to the
+// first, so it is one over which no step above it leads. The bytes around a cut are a
+// window, and a sample of the text says which probes let the fewest places through.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, state),
+  failure.(oom),
+  mem.(mut, ref),
+  num.(u32, u64),
+  text.(bytes),
+)
+let env.std.(
+  regex.code.(
+    code, fill, fork, note, nowhere, pass, put, row_of, step, step_at, take, word,
+    word_in
+  ),
+  regex.groups.(straight),
+  regex.sieve.(rest, take_up),
+  regex.states.(part_of, parts, regex),
+  regex.table.(
+    at_end, credit_at, ends_at, exact, plan_at, probes_at, reach_at, shifted, sifted,
+    size_at, window_at
+  ),
+  regex.tree.(grows, least, line_end, text_end),
+)
+
+// The plan for a search from an offset on. An expression that has rested long enough, or
+// will have in this text, looks for a sieve first. It does without one if the provider
+// refuses the storage for that.
+let {pub} planned : u32 -> bytes -> mut regex -> u32 / grows :=
+  | at data x -> match word_in plan_at x.table with
+    | 0 when word_in credit_at x.table + at < least (slice.len data) (at + 32768) ->
+      let _ := with attempt oom
+        review at data x
+      word_in plan_at x.table
+    | plan -> plan
+
+// seen has how often each byte was in the sample, and then how many it has in all. Short
+// texts add up until these are enough.
+let review : u32 -> bytes -> mut regex -> () / grows :=
+  | at data x when 0 < vec.len x.inside -> review_in at data x.inside[0] x.table
+  | _ _ _ -> ()
+
+let review_in : u32 -> bytes -> mut parts -> mut (vec u32) -> () / grows :=
+  | at data p table ->
+    vec.truncate 257 p.seen
+    fill (257 - vec.len p.seen) 0 p.seen
+    sample at (slice.len data - at >> 12 | 1) data p.seen
+    match word_in 256 p.seen with
+      | size when size < 2048 -> ()
+      | size -> plan (u64 size) p table
+
+let sample : u32 -> u32 -> bytes -> mut (vec u32) -> () / state, diverge :=
+  | at stride data seen when at < slice.len data ->
+    put (u32 data[at]) (word_in (u32 data[at]) seen + 1) seen
+    put 256 (word_in 256 seen + 1) seen
+    sample (at + stride) stride data seen
+  | _ _ _ _ -> ()
+
+// The first sieve has to let less than one place of 64 through. Behind the sample, seen
+// gets a word for each class: the bits that one of its bytes has, and above them those
+// that one lacks.
+let plan : u64 -> mut parts -> mut (vec u32) -> () / grows :=
+  | size p table ->
+    let steps := vec.len p.maker.code.steps
+    let mark  := size * size * size
+    rest (1024 * steps) table
+    fill p.maker.code.width 0 p.seen
+    sum_up 0 (vec.view table) p.seen
+    let best := cuts (steps - 1) nowhere 0 20000 mark p.maker.code (
+      vec.view p.seen
+    ) p.row table
+    vec.truncate 0 p.seen
+    match best with
+      | 0 -> take_up at_end  table
+      | _ when best < mark >> 6 -> take_up sifted  table
+      | _ when best < mark      -> take_up shifted table
+      | _                       -> ()
+
+let sum_up : u32 -> slice u32 -> mut (vec u32) -> () / state, diverge :=
+  | 256 _ _ -> ()
+  | byte classes seen ->
+    let _ := with_bits (257 + word byte classes) (byte | (byte ^ 255) << 8) seen
+    sum_up (byte + 1) classes seen
+
+// Add bits to a word, and give those that are new there.
+let with_bits : u32 -> u32 -> mut (vec u32) -> u32 / state :=
+  | n bits xs when n < vec.len xs ->
+    let more := bits & ~xs[n]
+    xs[n] := xs[n] ^ more
+    more
+  | _ _ _ -> 0
+
+// Try the cuts from step n down, for as long as some work is left, and give the least
+// mark. low is the lowest step that one above n leads to, and reach how many bytes these
+// take. A loop among them gives it the highest bit.
+let cuts :
+  u32 -> u32 -> u32 -> u32 -> u64 -> ref code -> slice u32 -> mut (vec u32) ->
+    mut (vec u32) -> u64 / grows :=
+  | n _ _ work best _ _ _ _ when least n work = 0 -> best
+  | n low reach work best c seen row table ->
+    let (one, other, size) := ways (step_at n (vec.view c.steps))
+    let (mark, cost) := match n ≤ low ∧ n ≤ c.entry with
+      | true  -> (tried n reach best c seen row table, vec.len c.steps * c.width)
+      | false -> (best, 0)
+    let more := match n ≤ one ∨ n ≤ other with
+      | true  -> 0x80000000
+      | false -> reach + size
+    cuts (n - 1) (
+      least low (least one other)
+    ) more (work - least work cost) mark c seen row table
+
+// The steps that one leads to, and how many bytes it takes.
+let ways : step -> (u32, u32, u32) :=
+  | take (_, next)    -> (next, next, 1)
+  | fork (one, other) -> (one,  other, 0)
+  | note (_, next)    -> (next, next,  0)
+  | pass (_, next)    -> (next, next,  0)
+  | _                 -> (0,    0,     0)
+
+// The mark of the window around a cut if that is less than the best one. It goes into the
+// table then.
+//
+// row has a word for each step and then one for each class. In that of a step bit 15 - n
+// says that the cut comes n bytes later, and bit 16 + n that it came n bytes before. In
+// that of a class each bit from 1 to 30 is a place, the first byte of the cut at 16, and
+// the highest one says that the class can stand in front of the cut.
+let tried :
+  u32 -> u32 -> u64 -> ref code -> slice u32 -> mut (vec u32) -> mut (vec u32) ->
+    u64 / grows :=
+  | cut reach best c seen row table ->
+    let steps := vec.len c.steps
+    vec.truncate 0 row
+    fill (steps + c.width) 0 row
+    put cut 0x18000 row
+    spread 40 cut (vec.view c.steps) row
+    places 0 cut c row
+    let first  := bit_from 15 0xffffffff (word_in c.entry row | 1) + 1
+    let stop   := bit_from 16 1 (word_in 0 row | 0x80000000)
+    let window := part_of steps (vec.len row) (vec.view row)
+    let any    := u64 (word 256 seen) << 32
+    let (a, b, d) := probes first first stop any any any window seen
+    match (a >> 32) * (b >> 32) * (d >> 32) with
+      | mark when best ≤ mark -> best
+      | mark ->
+        let end := match straight 0 c table with
+          | size when (size = stop - first) ∧ size < 29 -> exact
+          | _ -> word 0 window >> (stop - 1 & 31) & 1
+        put size_at (stop - first) table
+        put reach_at (reach + first - 16) table
+        put ends_at end table
+        keep_probe 0 (low a) table
+        keep_probe 3 (low b) table
+        keep_probe 6 (low d) table
+        keep 0 first (stop - first) window table
+        mark
+
+let low : u64 -> u32 :=
+  | x -> u32 (x & 0xffffffff)
+
+let keep_probe : u32 -> u32 -> mut (vec u32) -> () / state :=
+  | n probe table ->
+    put (probes_at + n) (probe >> 16) table
+    put (probes_at + n + 1) (probe & 255) table
+    put (probes_at + n + 2) (probe >> 8 & 255) table
+
+let keep : u32 -> u32 -> u32 -> slice u32 -> mut (vec u32) -> () / state, diverge :=
+  | 256 _ _ _ _ -> ()
+  | byte first size window table ->
+    let all := word (word_in byte table) window
+    put (window_at + byte) (
+      ~(all >> (first & 31) | nowhere << (size & 31)) | all & 0x80000000
+    ) table
+    keep (byte + 1) first size window table
+
+let bit_from : u32 -> u32 -> u32 -> u32 / diverge :=
+  | n way bits when bits >> (n & 31) & 1 = 0 -> bit_from (n + way) way bits
+  | n _ _ -> n
+
+// Hand the bits on from step to step until none is new. If so many rounds do not do, the
+// window is empty: nothing says how near the start and the end of a match can be.
+let spread : u32 -> u32 -> slice step -> mut (vec u32) -> () / grows :=
+  | 0 _ _ row -> (
+    let size := vec.len row;
+    vec.truncate 0 row;
+    fill size 0x18000 row
+  )
+  | rounds cut steps row -> match round 0 0 cut steps row with
+    | 0 -> ()
+    | _ -> spread (rounds - 1) cut steps row
+
+// A round goes up the steps for the bits in front of the cut, and down for the others.
+// The end of a line or of the text is one more place of the window, and its last one.
+let round : u32 -> u32 -> u32 -> slice step -> mut (vec u32) -> u32 / state, diverge :=
+  | n news cut steps row when n < slice.len steps ->
+    let (one, other, size) := ways (step_at n steps)
+    let ahead := (word_in one row | word_in other row) & 0xffff
+    let front := with_bits n (ahead >> (size & 1) & 0 - (cut - n >> 31)) row
+    let top   := slice.len steps - 1 - n
+    let from  := word_in top row & 0x7fff0000
+    let (one, other, size) := match step_at top steps with
+      | last when ends last -> (0, 0, 1)
+      | any                 -> ways any
+    let bits := from << (size & 1)
+    round (n + 1) (
+      news | front | with_bits one bits row | with_bits other bits row
+    ) cut steps row
+  | _ news _ _ _ -> news
+
+let ends : step -> bool :=
+  | pass (line_end, _) -> true
+  | pass (text_end, _) -> true
+  | _                  -> false
+
+// Give each class the places of the steps from n on that take it.
+let places : u32 -> u32 -> ref code -> mut (vec u32) -> () / state, diverge :=
+  | n cut c row when n < vec.len c.steps ->
+    let steps := vec.len c.steps
+    let from  := word_in n row & 0x7fff0000
+    let _     := match c.steps[n] with
+      | take (set, _) ->
+        let all := (from | (word_in n row & 0x7fff) << 1 | cut - n & 0x80000000)
+        let at  := row_of set c.width
+        taken steps all (part_of at (at + c.width) (vec.view c.classes)) row
+      | pass (line_end, _) ->
+        with_bits steps from row + with_bits (steps + word_in 10 c.classes) from row
+      | pass (text_end, _) -> with_bits steps from row
+      | _                  -> 0
+    places (n + 1) cut c row
+  | _ _ _ _ -> ()
+
+let taken : u32 -> u32 -> slice u32 -> mut (vec u32) -> u32 / state, diverge :=
+  | at bits set row when 0 < slice.len set ->
+    let _ := with_bits at (bits * set[0]) row
+    taken (at + 1) bits set[1..slice.len set] row
+  | _ _ _ _ -> 0
+
+// The three least probes for the places from n on. Above the words of sieve.lyr each has
+// how many bytes of the sample fit it, and one more if any byte does.
+let probes :
+  u32 -> u32 -> u32 -> u64 -> u64 -> u64 -> slice u32 -> slice u32 ->
+    (u64, u64, u64) / diverge :=
+  | n first stop a b c window seen when n < stop ->
+    let bits  := bits_at n 0 0 window seen
+    let free  := bits & bits >> 8
+    let value := ~bits >> 8 & 255
+    let count := match bits with
+      | 0 -> 0
+      | _ -> fitting 1 free free value seen
+    let d := u64 count << 32 | u64 (
+      (n - first) << 16 | value << 8 | (free ^ 255) & 0 - least bits 1
+    )
+    let (a, d) := sorted a d
+    let (b, d) := sorted b d
+    let (c, _) := sorted c d
+    probes (n + 1) first stop a b c window seen
+  | _ _ _ a b c _ _ -> (a, b, c)
+
+let sorted : u64 -> u64 -> (u64, u64) :=
+  | x y when y < x -> (y, x)
+  | x y            -> (x, y)
+
+let bits_at : u32 -> u32 -> u32 -> slice u32 -> slice u32 -> u32 / diverge :=
+  | place class bits window seen when class < slice.len window ->
+    let more := (window[class] >> (place & 31) & 1) * word (257 + class) seen
+    bits_at place (class + 1) (bits | more) window seen
+  | _ _ bits _ _ -> bits
+
+// How many bytes of the sample have a value but for some free bits, added to a sum.
+let fitting : u32 -> u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | sum 0    _    value seen -> sum + word value seen
+  | sum bits free value seen ->
+    fitting (sum + word (bits | value) seen) (bits - 1 & free) free value seen

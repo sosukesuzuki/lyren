@@ -97,15 +97,17 @@ b1212  33
  b
 a in 30 steps together: too few steps
 a in 60 steps together: 20 matches
-(a|a)*b in 100000 steps: too few steps, then too few steps
 (a|a)*b in 100000 steps:, then
+(a|a)*b in 100000 steps:, then
+(a|a)*\1b in 100000 steps: too few steps, then too few steps
  in 0 steps: too few steps, then 0-0;
 (?=(a*)*b)a|a(c) in 20 steps: too few steps, then 1-3 none 2-3;
-(?=(a*)*b)a|a(c) in 40 steps: too few steps, then 1-3 none 2-3;
+(?=(a*)*b)a|a(c) in 40 steps: 1-3 none 2-3;, then 1-3 none 2-3;
 a|ab is ab: true
 b is ab: false
 (?<=a)b is b: false
-(a|a)*b is aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: too few steps
+(a|a)*b is aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: false
+(a|a)*\1b is aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: too few steps
 \1(a): no group that ends before this has this number or name at offset 0
 (a\1): no group that ends before this has this number or name at offset 2
 (a)\2: no group that ends before this has this number or name at offset 3
@@ -148,6 +150,7 @@ other than \w+: 0-5;
 other than (?s:.)*: 
 other than \b[ab]+\b: 0-4;
 other than é: 0-3;
+other than (?s:.)*(?:\b|\B)(?s:.)*: 
 words other than abc|xyz: 0-2;2-3;4-7;8-10;10-11;
 twelve characters: the expression needs too much room at offset 0
 a{999}: they fit
@@ -179,6 +182,8 @@ from 2: 3-3, at none
 from 3: 3-3, at 3-3
 from 4: none, at none
 from 5: none, at none
+within a character: none
+and its groups: none
 all: 0-2, 0-1, 1-2, none
 no way: none, none, none, none
 too short: none, none, none, none
@@ -196,20 +201,20 @@ signs that escape changes the meaning of: $()*+.?[\]^{|}
 value ()
 [0]
 $ exec --native tables.lyr
-714 matches, and by hand 714
-tables 2
-0-60000 110-111 112-113 113-128
-tables 4
-6 6 3, now 8
-6 6 3, now 13
+2258 matches, and by hand 2258
+2258 one by one, anew 11
+0-199986 199952-199953 199970-199985 199985-199986
+start true, then false, small true
+3-6 5-6, now 21
+3-6 5-6, now 21
 value ()
 [0]
 $ exec --native storage.lyr
 the expression does not fit
 refused 40, then 40, wrong 0
-refused 26, then 26, wrong 0
-refused 18, then 18, wrong 0
-refused 8, then 8, wrong 0
+refused 16, then 16, wrong 0
+refused 4, then 4, wrong 0
+refused 1, then 1, wrong 0
 refused 0, then 0, wrong 0
 refused 0, then 0, wrong 0
 value ()
@@ -236,5 +241,102 @@ value ()
 [0]
 $ exec --native captured_laws.lyr
 0 broken
+value ()
+[0]
+$ exec --native pieces.lyr sums.lyr long.lyr
+145009 bytes
+owning: 3276281679 3682995219, then 3276281679
+(?i)the checker: 391812603 2713293874, then 391812603
+absent: 0 2753798703, then 0
+(\d{4})-(\d\d)-(\d\d): 2975265953 1382258972, then 2975265953
+所有権: 1945284456 4025881432, then 1945284456
+\bTODO\b: 1417985940 3130728008, then 1417985940
+\b\w+ing\b: 3032446986 3155572690, then 3032446986
+[\w.]+@(\w+)\.(\w+): 4119581813 3963922762, then 4119581813
+(?m)^.*TODO.*$: 2277632204 1442619399, then 2277632204
+checker|owning|note: 1483873302 1615861229, then 1483873302
+[ァ-ヶ]+: 830687059 1962099119, then 830687059
+(?m) +$: 4054243989 1545168637, then 4054243989
+\w+\s*$: 1853743331 3701042566, then 1853743331
+^\w+: 16777630 3181413220, then 16777630
+\w+: 3934641215 3969450934, then 3934641215
+\s*: 2768774301 3731029322, then 2768774301
+\b: 1733042775 584054728, then 1733042775
+(a|ab)(b*): 1909489899 3899802508, then 1909489899
+\w*1|b: 1941150919 4054639414, then 1941150919
+.*é|b: 1410824262 3220393314, then 1410824262
+(\w+)=("[^"]*"|\S+): 4002248439 2925786203, then 4002248439
+(?s)<(.*?)>: 1804501419 53547998, then 1804501419
+(?:(a)|(b))+?\s: 1145896341 3810721554, then 1145896341
+[^a-z]+: 102587447 3677736942, then 102587447
+value ()
+[0]
+$ exec --native steady.lyr
+.*a|b: 1000000 matches, 1000001 parts, 3000000 bytes
+b*a|b: 1000000 matches, 1000001 parts, 3000000 bytes
+(?:bb)*a|bb: 500000 matches, 500001 parts, 2000000 bytes
+b+a|: 1000001 matches, 1000000 parts, 3000002 bytes
+.*.*=.*;: 0 matches, 1 parts, 1000000 bytes
+bbc|b: 1000000 matches with little storage
+^b*c|b: 1000000 matches with little storage
+b{10}c|b: 1000000 matches with little storage
+b+c$: 0 matches, 1 parts, 1000000 bytes
+\w+(?:.{0,400}#)?: 44000 matches, 44001 parts, 284000 bytes
+x.*a|x: 110012 matches, 110013 parts, 11220048 bytes
+value ()
+[0]
+$ exec --native steady_back.lyr
+(a|a)*b: 0 matches
+(a+)+b: 0 matches
+(a*)*b: 0 matches
+a*a*a*b: 0 matches
+(?=(?:a|aa)*b)a: 0 matches
+(?=a*$)b: 0 matches
+(?<!b)a: 100000 matches
+(?<=b|ab)a: 0 matches
+(a|a)*\1b: too few steps
+value ()
+[0]
+$ exec --native tight.lyr
+^(?:monday|tuesday|wednesday|thursday|friday)$: found 9000 of 9000 times
+(a|b)+?(?:(ab)|ba){2}c?\b: found 9000 of 9000 times
+3997-4000
+399997-400000
+399998-399999 399999-400000
+none
+value ()
+[0]
+$ exec --native tight_back.lyr
+.{0,80}needle: 0 matches, then 0 matches
+\w+: 1 matches, then 1 matches
+\w+: refused, then 1 matches
+(?:a|a)*b|(?:c|c){40}: 0 matches, then 1 matches
+(?:monday|tuesday|wednesday|friday|march|july){1,3}: 1 matches, then 0 matches
+a page of 20019 bytes
+\w+: 6001 matches, then 1 matches
+a long expression: 0 matches
+value ()
+[0]
+$ exec --native tight_both.lyr
+refused
+false true
+value ()
+[0]
+$ exec --native engines.lyr
+5 words, 1 twice
+value ()
+[0]
+$ exec --native few_steps.lyr
+(?<=.*: )\d+ in 0 steps: 0 matches
+(\d*,?)+; in 0 steps: 0 matches
+(?<=^(?:a?){25})b in 400 steps: 1 matches
+^(?=(?:\w{1,8}-?){1,8}$)(\w)\1 in 400 steps: 1 matches
+\w+ in 100010 steps: 1 matches
+^(a+)-\1$ in 40000 steps: 0 matches
+^((?:a{100}){50})\1$ in 10100 steps: 1 matches
+^((?:a{100}){50})\1$ in 9000 steps: too few
+^(?=\w*\d\d\d\d$) in 20100 steps: 1 matches
+^(?=\d*0000000001) in 20100 steps: 1 matches
+(?:a|a)*b|cx{0,1000} in 1000000 steps: too few
 value ()
 [0]

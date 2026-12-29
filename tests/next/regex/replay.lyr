@@ -1,0 +1,76 @@
+// Answer the cases on the input, so that a fuzzer can compare them with those of another
+// engine. Each piece of the input ends with the byte 30. One that starts with E is an
+// expression, and one with T a text for the last of these. A text gets a line with three
+// hashes:
+//
+// - all matches, as fold gives them
+// - the groups of each, whole, occurs, split and replace
+// - next, here and groups_of at about 20 offsets
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str),
+)
+let env.pieces.(mixed, piece_at, text_of, with_words)
+let env.sums.(uses, with_hit)
+let env.std.(
+  host.(gather_input),
+  io.(println),
+  regex,
+  regex.(hit, regex),
+  regex.tree.(least),
+)
+
+let r := arena 4000000000
+
+let main :=
+  | () ->
+    let data := mut (vec.empty_in r ())
+    let _    := gather_input data
+    expressions 0 (text_of (vec.view data))
+
+let expressions : u32 -> str -> () / alloc, fail oom, log, state, diverge :=
+  | at input when at < str.len input -> expressions (expression at input) input
+  | _ _ -> ()
+
+let expression : u32 -> str -> u32 / alloc, fail oom, log, state, diverge :=
+  | at input ->
+    let (sign, form, end) := piece_at at input
+    match sign with
+      | 69 -> (
+        match with (attempt regex.problem) (regex.parse_in r form) with
+          | err _ -> end
+          | ok x  -> (
+            let x := mut x;
+            texts end input x
+          )
+      )
+      | _  -> (
+        println "refused";
+        end
+      )
+
+let texts : u32 -> str -> mut regex -> u32 / alloc, fail oom, log, state, diverge :=
+  | at input x -> match piece_at at input with
+    | (84, text, end) ->
+      let hits := regex.fold with_hit 0 text x
+      println "${hits} ${uses r text x} ${offsets 0 0 text x}"
+      texts end input x
+    | _               -> at
+
+let offsets : u32 -> u32 -> str -> mut regex -> u32 / alloc, fail oom, state, diverge :=
+  | at sum text x when at ≤ str.len text ->
+    let found := with_any (with_any sum (regex.next at text x)) (regex.here at text x)
+    let stray := hit (from := at, to := least (str.len text) (at + (found >> 20 & 7)))
+    let more  := with_words 0 found (regex.groups_of stray text x)
+    offsets (at + 1 + (str.len text >> 4)) more text x
+  | _ sum _ _ -> sum
+
+let with_any : u32 -> option hit -> u32 :=
+  | sum (some found) -> with_hit sum found
+  | sum none         -> mixed sum 7
